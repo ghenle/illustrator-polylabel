@@ -138,8 +138,8 @@ var leader_line_color = 'auto';   // 'auto' = the label's own text colour, or a 
 var leader_line_width = 'auto';    // 'auto' = the border width of the label's own path (selected or default), or a number in pt
 var css_font_family = '"Myriad Pro", Arial, sans-serif';
 
-// Path attributes to read. The first two are the starting values of the dialog's
-// "Name Attribute" and "GEOID Attribute" fields; a run uses what the fields say.
+// Path attributes to read: the starting values of the dialog's "Name Attribute",
+// "GEOID Attribute" and "STATEFP Attribute" fields. A run uses what the fields say.
 var label_attribute = 'fme:NAMELSAD';
 var geoid_attribute = 'fme:GEOID';
 var statefp_attribute = 'fme:STATEFP';
@@ -2792,6 +2792,7 @@ function matchShape(gb, shapeBounds, tol) {
         var browse = fr.add('button', undefined, 'Browse...');
         var attrField = attrRow('Name Attribute:', label_attribute);
         var geoidAttrField = attrRow('GEOID Attribute:', geoid_attribute);
+        var stateAttrField = attrRow('STATEFP Attribute:', statefp_attribute);
         function attrRow(label, value) {
             var g = src.add('group');
             g.add('statictext', undefined, label).preferredSize.width = 110;
@@ -2802,6 +2803,7 @@ function matchShape(gb, shapeBounds, tol) {
         // What the fields say; a blank field means the default attribute.
         function nameAttr() { return attrField.text.replace(/^\s+|\s+$/g, '') || label_attribute; }
         function geoidAttr() { return geoidAttrField.text.replace(/^\s+|\s+$/g, '') || geoid_attribute; }
+        function stateAttr() { return stateAttrField.text.replace(/^\s+|\s+$/g, '') || statefp_attribute; }
         src.add('statictext', undefined, 'Map position taken from ' +
             (fromSelection ? 'the selected art.' : 'all visible art (nothing selected).'));
 
@@ -2816,7 +2818,7 @@ function matchShape(gb, shapeBounds, tol) {
         var geoidList = gr.add('dropdownlist', undefined, []);
         geoidList.preferredSize.width = 320;
         var choices = [], loadedFrom = '';
-        function sourceKey() { return [pathField.text, nameAttr(), geoidAttr()].join('\n'); }
+        function sourceKey() { return [pathField.text, nameAttr(), geoidAttr(), stateAttr()].join('\n'); }
         function loadChoices(path, want) {
             choices = [];
             loadedFrom = sourceKey();
@@ -2826,7 +2828,7 @@ function matchShape(gb, shapeBounds, tol) {
                 f.encoding = 'UTF-8';
                 if (f.open('r')) {
                     var t = f.read(); f.close();
-                    choices = geoidChoices(t, nameAttr(), geoidAttr(), statefp_attribute);
+                    choices = geoidChoices(t, nameAttr(), geoidAttr(), stateAttr());
                 }
             }
             geoidList.removeAll();
@@ -2845,7 +2847,7 @@ function matchShape(gb, shapeBounds, tol) {
             var f = File.openDialog('Select the source SVG', 'SVG files:*.svg');
             if (f) { var keep = currentGeoid(); pathField.text = f.fsName; loadChoices(f.fsName, keep); }
         };
-        pathField.onChange = attrField.onChange = geoidAttrField.onChange = function () {
+        pathField.onChange = attrField.onChange = geoidAttrField.onChange = stateAttrField.onChange = function () {
             if (sourceKey() !== loadedFrom) loadChoices(pathField.text, currentGeoid());
         };
         var styleBox = ps.add('checkbox', undefined, 'Colour the map paths (colours are set at the top of the script)');
