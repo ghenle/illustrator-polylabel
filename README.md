@@ -126,6 +126,22 @@ All labels start at the same font size, which scales with the width of the map.
 - A point is too close when its distance to the nearest edge is less than half the pole of inaccessibility's (`selective_min_clearance`). Set that to `0` to use every midpoint that is inside its shape.
 - For a shape made of several polygons, the point comes from the largest polygon by area, with its holes taken into account.
 
+#### Choosing a method
+
+Start with Selective. Try another if labels don't sit where you want them:
+
+| If you want | Try |
+|---|---|
+| Labels that look centred, but never at the edge or outside | Selective |
+| The same, but nearer the centre in awkward shapes | Hybrid |
+| To set the balance between centred and roomy yourself | Weighted |
+| The true centre of the area, wherever it falls | Geographic midpoint |
+| The most room around each label | Pole of inaccessibility |
+| Labels halfway along long or curved districts | Medial axis |
+| Other ways of finding the widest part, to compare | Straight skeleton, Constrained Delaunay triangulation |
+
+Medial axis and Straight skeleton take the longest to work out. In an Automate batch, each point is found only once.
+
 #### How each method decides
 
 Selective, Hybrid and Weighted start with the geographic midpoint and the pole of inaccessibility. A point is **suitable** if it is inside the shape and not too close to its edge.
@@ -139,7 +155,7 @@ The line runs straight from the midpoint to the pole of inaccessibility, and eac
 
 **Medial axis** works differently, and doesn't use the midpoint. The medial axis is the shape's skeleton: the centres of all the circles that fit inside the shape and touch its edge in at least two places. The script finds its longest path, the spine, and uses the point halfway along it. The spine bends with the shape, so this suits long or curved districts. Its widest point isn't used, because that is the pole of inaccessibility.
 
-The medial axis is worked out from about 600 points spaced along the outline (`MEDIAL_SAMPLES`), so it is a close approximation. It takes longer to find than the other points. Where two spots on the spine are equally near the halfway point, a small change to the outline can switch between them.
+The medial axis is worked out from about 600 points spaced along the outline (`MEDIAL_SAMPLES`), so it is a close approximation. Where two spots on the spine are equally near the halfway point, a small change to the outline can switch between them.
 
 **Straight skeleton** is like the highest point of a roof built over the shape. It is often close to the pole of inaccessibility, but differs where the outline has inward corners. The outline is first simplified to at most 80 corners (`SKELETON_CORNERS`) to keep it quick. The result depends on small details of the outline, so in some shapes a different level of simplification moves the point a long way.
 
@@ -159,7 +175,7 @@ If changing the weight seems to make no difference, check that:
 ### Rules that always apply
 
 - Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
-- A label whose centre is off its own district gets a leader line. The selected label of a district inside a range always gets one.
+- A label moved so that its centre is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
 - Labels do not cover the dot that marks a selected district inside a range, or any leader line, except in the last-resort case below (step 5).
 
 ### Overall goal
@@ -231,6 +247,6 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 
 ## Credits
 
-The Medial axis method was suggested by [FlorisSteenkamp/MAT](https://github.com/FlorisSteenkamp/MAT), a library that finds exact medial axes. It needs a modern JavaScript engine, which Illustrator's scripts don't have, so this script uses its own simpler version and none of the library's code.
+The Medial axis method was suggested by [FlorisSteenkamp/MAT](https://github.com/FlorisSteenkamp/MAT), a library that finds exact medial axes. It needs a modern JavaScript engine, which Illustrator's scripts don't have, so this script uses its own simpler version and none of the library's code. The straight skeleton and the triangulation are also the script's own.
 
 The pole of inaccessibility algorithm is ported from [mapbox/polylabel](https://github.com/mapbox/polylabel), which is released under the ISC licence; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

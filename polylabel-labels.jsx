@@ -412,9 +412,9 @@ var label_point_method = 'selective';
 // (setup screen) Weighted only: how far along the line, in percent. 0 = at the midpoint,
 // 100 = at the pole.
 var weighted_position = 50;
-// Every method except 'midpoint' and 'pole': the least room a label point needs, as a share of the pole's
-// distance to the nearest edge. 0.5 = at least half. Higher values leave the midpoint more often; 0 leaves it
-// only when the midpoint is outside.
+// Every method except 'midpoint' and 'pole': the least room a label point needs, as a share of
+// the pole's distance to the nearest edge. 0.5 = at least half. Higher values replace a method's
+// first choice more often; 0 replaces it only when it is outside the district.
 var selective_min_clearance = 0.5;
 var prefer_largest_polygon = true;         // a district in several pieces is labelled on its largest piece
 // A label that would overlap another moves to the nearest clear spot, on its own district
