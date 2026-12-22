@@ -112,7 +112,7 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 |---|---|---|
 | [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/) | The setup screen and the progress windows. | [`showDialog`](#showdialogsvgpath-fromselection), [`makeProgress`](#makeprogresstotal), [`driver`](#driver) |
 | [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show) | Opens, refreshes or closes a window. | [`showDialog`](#showdialogsvgpath-fromselection), [`makeProgress`](#makeprogresstotal), [`update`](#updatei), [`close`](#close), [`driver`](#driver) |
-| [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/) | Adds a panel, field, checkbox, list, button or progress bar. | [`showDialog`](#showdialogsvgpath-fromselection), [`attrRow`](#attrrowlabel-value), [`row`](#rowparent-label-value-chars), [`makeProgress`](#makeprogresstotal), [`driver`](#driver) |
+| [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/) | Adds a panel, field, checkbox, list, button or progress bar. | [`showDialog`](#showdialogsvgpath-fromselection), [`attrRow`](#attrrowlabel-value-tip), [`row`](#rowparent-label-value-chars-tip), [`makeProgress`](#makeprogresstotal), [`driver`](#driver) |
 | [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert) | Shows a message. | [`polylabelRun`](#polylabelrunpreset), [`say`](#saymsg), [`showDialog`](#showdialogsvgpath-fromselection), [`driver`](#driver) |
 | [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm) | Asks a yes-or-no question. | [`polylabelRun`](#polylabelrunpreset), [`showDialog`](#showdialogsvgpath-fromselection) |
 | [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/) | A file on disk. | [`polylabelRun`](#polylabelrunpreset), [`loadChoices`](#loadchoicespath-want), [`showDialog`](#showdialogsvgpath-fromselection), [`outputPrefsFile`](#outputprefsfile), [`driver`](#driver) |
@@ -1593,12 +1593,13 @@ Shows the setup screen and checks what was entered.
 - **Returns** (RunOptions or null): the chosen options, or null if cancelled
 - **Illustrator:** [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert), [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/)
 
-### `attrRow(label, value)`
+### `attrRow(label, value, tip)`
 
 *Helper inside `showDialog`.* Adds a labelled attribute field to the Source SVG section.
 
 - `label` (string): the field's label
 - `value` (string): its starting value
+- `tip` (string): help shown when the pointer rests on it
 - **Returns** (EditText): the field
 - **Illustrator:** [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/)
 
@@ -1656,6 +1657,10 @@ Shows the setup screen and checks what was entered.
 
 - **Illustrator:** [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/)
 
+### `syncFields()`
+
+*Helper inside `showDialog`.* Keeps the setup screen in step with its choices: describes the chosen label point method, and greys out sizes that aren't in use.
+
 ### `outputPrefsFile()`
 
 *Helper inside `showDialog`.* Gets the small file that remembers the output folder.
@@ -1684,7 +1689,7 @@ Shows the setup screen and checks what was entered.
 - `text` (string): the field's text
 - **Returns** (number or string): the number, or 'auto' if it isn't above 0
 
-### `row(parent, label, value, chars)`
+### `row(parent, label, value, chars, tip)`
 
 *Helper inside `showDialog`.* Adds a labelled field to a section.
 
@@ -1692,6 +1697,7 @@ Shows the setup screen and checks what was entered.
 - `label` (string): the field's label
 - `value` (string): its starting value
 - `chars` (number): its width in characters
+- `tip` (string): help shown when the pointer rests on it
 - **Returns** (EditText): the field
 - **Illustrator:** [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/)
 

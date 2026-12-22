@@ -41,11 +41,29 @@ Every function is documented above its code in [JSDoc](https://jsdoc.app/) forma
 1. Open the Census SVG in Illustrator.
 2. Choose **File > Scripts > Other Script...** and pick `polylabel-labels.jsx`.
 3. Pick a district from the list. The first entry, the state's FIPS code, labels the whole state with no district selected.
-4. Click OK.
+4. Click **Run**.
 
 To list the script under **File > Scripts**, copy it to Illustrator's `Presets\en_US\Scripts` folder and restart Illustrator. Copy it there again after each update. To run it from the Actions panel or a function key, see [Adding a script as an action](ILLUSTRATOR.md).
 
 Each run first restores the original art, so you can run the script repeatedly on the same document.
+
+### The setup screen
+
+The starting values work for Census SVGs, so for a first map you only need to choose a district and click **Run**. Rest the pointer on a field for more help.
+
+| Section | Options |
+|---|---|
+| **Source SVG** | The file the map was opened from, and the names of the attributes that hold each district's name, ID and state |
+| **Selected district** | The district to highlight, and whether to colour the map |
+| **Label 1** | The selected district's text: the pattern that picks it out of the name, whether to remove leading zeros, and whether it may use two lines |
+| **Label 2** | The same for every other district, always on one line |
+| **Label position and size** | Where labels start (see [Starting point](#starting-point)), the font size, and optional dots for checking label points |
+| **Files to save** | Whether to save an SVG and a PNG, the PNG's size, and the output folder |
+| **Automate** | Makes a map for every entry in the list |
+
+A size set to `auto` fits the size of the map.
+
+"Text to use" is a [regular expression](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions), a pattern that picks out part of the name. Label 1's needs two groups in parentheses: the word and the number.
 
 ### Automate
 
@@ -154,7 +172,7 @@ A label counts as on its district when its centre is inside it. A selected label
 
 ## Settings
 
-Edit the `SETTINGS` block at the top of the script. The main ones are:
+You can use the script without changing any of these. They are in the `SETTINGS` block at the top of the script, where each one is explained. Those marked *(setup screen)* there are only that screen's starting values. The main ones are:
 
 | Setting | Default | Meaning |
 |---|---|---|

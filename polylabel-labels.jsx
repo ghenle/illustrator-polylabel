@@ -346,120 +346,100 @@
 function polylabelRun(preset) {
 
 // ==== SETTINGS ====
-// Colours: a hex value ('7ea9d6') or 'black' / 'white'.
-// Stroke widths: a number in points, or 'auto' (sized to the map, see autoStrokeWidths).
+// You don't need to change anything here to use the script: the setup screen that opens
+// when it starts covers the usual choices. The settings marked (setup screen) are only
+// that screen's starting values. The rest can be changed only here.
+//
+//   Colours   a hex value such as '7ea9d6', or 'black' or 'white'
+//   Sizes     a number in points, or 'auto' to fit the size of the map
+//   On/off    true or false
+//
+// "Label 1" is the selected district's label, such as "District 23".
+// "Label 2" is every other district's label, such as "23".
 
-// Every district except the selected one: label 2 (the number).
-var default_label_fill = 'black';
-var default_path_fill = '7ea9d6';
-var default_path_stroke_color = 'white';
-var default_path_stroke_width = 'auto';
+// ---- Colours and borders ----
+// Every district except the selected one.
+var default_label_fill = 'black';          // text colour of label 2
+var default_path_fill = '7ea9d6';          // district colour
+var default_path_stroke_color = 'white';   // border colour
+var default_path_stroke_width = 'auto';    // border width
+// The selected district.
+var selected_label_fill = '7c3645';        // text colour of label 1
+var selected_path_fill = 'fbf9c4';         // district colour
+var selected_path_stroke_color = 'white';  // border colour
+var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
 
-// The district whose GEOID attribute equals selected_geoid: label 1 ("District 23").
-var selected_label_fill = '7c3645';
-var selected_path_fill = 'fbf9c4';
-var selected_path_stroke_color = 'white';
-var selected_path_stroke_width = 'auto';
-// The district is picked from a list in the dialog when the script starts: the
-// state's STATEFP first (= no selected district: every district gets label 2 and
-// the default colours, and nothing is copied out of a range), then every GEOID
-// in the SVG. This value only sets which entry the list starts on;
-// null = the STATEFP entry.
+// ---- Which district is selected ----
+// (setup screen) The entry the district list starts on, as a GEOID in quotes: the state's
+// two digits, then the district's two. null, or a GEOID that isn't in the SVG, starts it
+// on the first entry, the whole state.
 var selected_geoid = '0646';
 
-// Combined SVGs have two groups of paths. The group whose id ends with this is the
-// map (it may hold range shapes, i.e. paths with no GEOID such as "28-39, 41-47").
-// The other group holds every district and stays hidden; when selected_geoid is
-// not on the map, its path is copied from there onto the map, on top, and the
-// range label that contained it drops that number.
-// An SVG with a single group of paths has no range shapes and is used as is.
-// When the selected district lies inside a range, its path is not drawn: a dot in
-// the selected label's colour marks its pole, and its label sits nearby with a
-// leader line from the dot's centre to the text (a small gap at the text end).
-// The range path stays whole; the district's number is dropped from its label.
-// false = copy the district's path onto the map and cut it out of the range.
-var range_selected_as_dot = true;
-var callout_prefer_blank = true;    // a callout label prefers a blank area (over no filled district) to a spot over the districts
-var middot_size = 0.68;            // the dot's diameter, as a multiple of the label font size (0.68 = about 98 pt on the CA map)
-var range_group_suffix = 'with_range';
+// ---- Attributes to read from the SVG ----
+// (setup screen) The names of the attributes on each <path>.
+var label_attribute = 'fme:NAMELSAD';      // Name Attribute: the label text, "Congressional District 23"
+var geoid_attribute = 'fme:GEOID';         // GEOID Attribute: each district's ID, "0623"
+var statefp_attribute = 'fme:STATEFP';     // State Attribute: the state's code, "06"
 
-// Text: one size for both labels; label 1 in the bold style of the document's
-// text font (falls back to Myriad Pro Bold, then Arial Bold).
-// 'auto' scales with the map's width in the document: 2.125% of it (12.75 pt on a
-// 600 pt map, ~145 pt on a 6800 pt map). A number is a fixed size in points.
-var label_font_size = 'auto';
-var label_1_bold = true;
+// ---- Label text ----
+var label_font_size = 'auto';              // (setup screen) size of both labels; 'auto' = 2.125% of the map's width
+var label_1_bold = true;                   // label 1 in bold
+var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the saved SVG, first choice first
 
-// Classed SVG export: the script also saves <GEOID>.svg (<STATEFP>.svg for the whole state) next
-// to the source SVG. All its styling is in one <style> block (classes .district,
-// .district.range, .district.selected, .label, .label-1, .label-2), built from
-// the settings above, so it can be edited after rendering.
-var export_classed_svg = true;
-
-// PNG export: when the script finishes, a Save dialog opens suggesting
-// <selected_geoid>.png (e.g. 0104.png) in the source SVG's folder. Illustrator
-// renders the visible art (map + labels; the hidden group is left out).
-// png_scale 'auto' sizes the PNG to png_width_px pixels wide whatever the map's
-// size in the document; a number is a percentage (100 = 72 ppi; Illustrator
-// allows 10 to about 776).
-var export_png = true;
-var png_scale = 'auto';
-var png_width_px = 2400;
-var png_transparent = true;    // true = transparent background, false = white
-
-// Automate: label every entry of the dialog's list in turn (the whole state, then
-// each GEOID) and save each one's SVG and PNG to the output folder, with no Save
-// dialog. Both can also be set in the dialog. With an output folder set (and
-// Automate off), a single run saves there too. The last output folder chosen in
-// the dialog is remembered; a path here overrides it.
-var automate = false;
-var output_folder = '';
-
-// Range labels ("28-39, 41-45, 47") that don't fit their shape on one line wrap
-// at their commas into balanced lines, to avoid crowding.
-var wrap_range_labels = true;
-
-// Overlapping labels: a label that would overlap another label moves to the
-// nearest clear spot on its own path (wholly inside it, or with its centre on it).
-// The selected label is placed first; it stays on its pole if it fits inside its
-// path there, and otherwise moves too, so it doesn't cover its neighbours' labels.
-// A label moved off its path (centre outside it) ALWAYS gets a leader line from
-// its box to its path. Labels never overlap each other or a leader line.
-// Each path, its label(s) and its leader share a key, "geoid-0646" (or
-// "range-28-39-41-47"): the item name in Illustrator, a class in the CSS export.
-var prefer_largest_polygon = true;   // a shape in several pieces is labelled at the label point of its largest piece
-// How each shape's label point is found: 'pole' (pole of inaccessibility, the point
-// farthest from the edges), 'midpoint' (geographic midpoint, the centre of the area) or
-// 'selective' (the midpoint, or the pole where the midpoint is outside or near an edge).
-// This sets which one the setup screen's "Label point" list starts on.
+// ---- Where labels go ----
+// (setup screen) Where each label starts: 'pole' (pole of inaccessibility, the point
+// farthest from the district's edges), 'midpoint' (geographic midpoint, the centre of its
+// area) or 'selective' (the midpoint, or the pole where the midpoint is outside the
+// district or too close to its edge).
 var label_point_method = 'pole';
-// Selective: the least room a midpoint needs, as a share of the pole's distance to the
-// nearest edge. 0.5 = at least half as far from the edge as the pole. Higher values use
-// the pole more often; 0 uses it only when the midpoint is outside.
+// Selective only: the least room a midpoint needs, as a share of the pole's distance to
+// the nearest edge. 0.5 = at least half. Higher values use the pole more often; 0 uses it
+// only when the midpoint is outside.
 var selective_min_clearance = 0.5;
-var shift_overlapping_labels = true;
-var label_gap = 0.15;              // clear space between labels, as a fraction of the font size
-var label_shrink_max = 0.07;       // max label shrink: a label may be set up to this much smaller (0.07 = 7%) to separate it or fit its path
-var horizontal_preference = 2;    // moving a label sideways is preferred: a vertical move counts this many times its length
-var leader_text_gap = 0.1;         // gap between the text and its leader line, as a fraction of the font size
-var leader_min_length = 0.5;       // shortest visible leader line, as a fraction of the font size
-var leader_line_color = 'auto';   // 'auto' = the label's own text colour, or a colour for all leaders
-var leader_line_width = 'auto';    // 'auto' = the border width of the label's own path (selected or default), or a number in pt
-var css_font_family = '"Myriad Pro", Arial, sans-serif';
+var prefer_largest_polygon = true;         // a district in several pieces is labelled on its largest piece
+// A label that would overlap another moves to the nearest clear spot, on its own district
+// if possible. A label that leaves its district gets a leader line back to it.
+var shift_overlapping_labels = true;       // false = leave every label where it starts, even if labels overlap
+var horizontal_preference = 2;             // above 1, labels move sideways rather than up or down; 1 = no preference
+var label_gap = 0.15;                      // least space between labels, as a share of the font size
+var label_shrink_max = 0.07;               // most a label may shrink to fit (0.07 = 7%); 0 = never
 
-// Path attributes to read: the starting values of the dialog's "Name Attribute",
-// "GEOID Attribute" and "State Attribute" fields. A run uses what the fields say.
-var label_attribute = 'fme:NAMELSAD';
-var geoid_attribute = 'fme:GEOID';
-var statefp_attribute = 'fme:STATEFP';
+// ---- Leader lines ----
+var leader_line_color = 'auto';            // 'auto' = the colour of the label's text
+var leader_line_width = 'auto';            // 'auto' = the width of the district's border
+var leader_text_gap = 0.1;                 // gap between the line and the text, as a share of the font size
+var leader_min_length = 0.5;               // shortest line allowed, as a share of the font size
+
+// ---- Ranges ----
+// Some SVGs merge several districts into one shape, a range, labelled "28-39, 41-47". Such
+// an SVG has two groups of paths: the map, whose id ends with range_group_suffix, and a
+// hidden group that holds every district. An SVG with one group has no ranges.
+var range_group_suffix = 'with_range';
+var wrap_range_labels = true;              // a long range label may wrap at its commas
+// A selected district inside a range is marked with a dot, and a leader line joins the dot
+// to its label. false = draw the district itself on top of the range instead.
+var range_selected_as_dot = true;
+var middot_size = 0.68;                    // the dot's diameter, as a multiple of the font size
+var callout_prefer_blank = true;           // put that label in a blank area, off the map, if there is one near enough
+
+// ---- Files to save ----
+// Files are named after the selected district (0623.svg, 0623.png), or after the state
+// (06.svg, 06.png) when the whole state is chosen.
+var export_classed_svg = true;             // (setup screen) save an SVG whose colours and text sizes can be edited in its <style> block
+var export_png = true;                     // (setup screen) save a PNG image
+var png_scale = 'auto';                    // (setup screen) PNG size in percent, 10 to about 776; 'auto' = png_width_px wide
+var png_width_px = 2400;                   // width of the PNG in pixels when png_scale is 'auto'
+var png_transparent = true;                // true = transparent background, false = white
+var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
+var automate = false;                      // (setup screen) make and save a map for every entry in the district list
 // ==== END SETTINGS ====
 
 // ==== POLYLABEL CORE START ====
 // The setup screen's choices for finding label points.
 var LABEL_POINT_METHODS = [
-    { id: 'pole', text: 'pole of inaccessibility' },
-    { id: 'midpoint', text: 'geographic midpoint' },
-    { id: 'selective', text: 'Selective' }
+    { id: 'pole', text: 'pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' },
+    { id: 'midpoint', text: 'geographic midpoint', hint: 'The centre of the district\'s area. Looks central, but may leave less room for a label.' },
+    { id: 'selective', text: 'Selective', hint: 'The midpoint, or the pole of inaccessibility if the midpoint is outside or too near an edge.' }
 ];
 
 /**
@@ -4149,30 +4129,37 @@ function matchShape(gb, shapeBounds, tol) {
      * @returns {RunOptions|null} the chosen options, or null if cancelled
      */
     function showDialog(svgPath, fromSelection) {
-        var w = new Window('dialog', 'Polylabel - label shapes from SVG attributes');
+        var w = new Window('dialog', 'Polylabel - label a Census district map');
         w.alignChildren = 'fill';
 
-        var src = w.add('panel', undefined, 'Source SVG');
+        var src = w.add('panel', undefined, 'Source SVG (the file this map was opened from)');
         src.alignChildren = 'fill';
         var fr = src.add('group');
         var pathField = fr.add('edittext', undefined, svgPath);
         pathField.characters = 40;
+        pathField.helpTip = 'Illustrator drops the district names when it opens an SVG, so they are read from this file.';
         var browse = fr.add('button', undefined, 'Browse...');
-        var attrField = attrRow('Name Attribute:', label_attribute);
-        var geoidAttrField = attrRow('GEOID Attribute:', geoid_attribute);
-        var stateAttrField = attrRow('State Attribute:', statefp_attribute);
+        src.add('statictext', undefined, 'Attributes to read from the SVG. The starting values suit Census files.');
+        var attrField = attrRow('Name Attribute:', label_attribute,
+            'Holds each district\'s name, such as "Congressional District 23". The label text comes from it.');
+        var geoidAttrField = attrRow('GEOID Attribute:', geoid_attribute,
+            'Holds each district\'s ID, such as "0623". The list of districts comes from it.');
+        var stateAttrField = attrRow('State Attribute:', statefp_attribute,
+            'Holds the state\'s code, such as "06". It names the files when the whole state is chosen.');
         /**
          * Adds a labelled attribute field to the Source SVG section.
          *
          * @param {string} label - the field's label
          * @param {string} value - its starting value
+         * @param {string} tip - help shown when the pointer rests on it
          * @returns {EditText} the field
          */
-        function attrRow(label, value) {
+        function attrRow(label, value, tip) {
             var g = src.add('group');
             g.add('statictext', undefined, label).preferredSize.width = 110;
             var e = g.add('edittext', undefined, value);
             e.characters = 20;
+            e.helpTip = tip;
             return e;
         }
         /**
@@ -4193,8 +4180,9 @@ function matchShape(gb, shapeBounds, tol) {
          * @returns {string} the attribute's name
          */
         function stateAttr() { return stateAttrField.text.replace(/^\s+|\s+$/g, '') || statefp_attribute; }
-        src.add('statictext', undefined, 'Map position taken from ' +
-            (fromSelection ? 'the selected art.' : 'all visible art (nothing selected).'));
+        src.add('statictext', undefined, 'The map is ' +
+            (fromSelection ? 'the art you selected.' : 'all the visible art, as nothing is selected.')).helpTip =
+            'If the document holds other art, such as a legend, cancel, select only the map, then run the script again.';
 
         var ps = w.add('panel', undefined, 'Selected district');
         ps.alignChildren = 'left';
@@ -4202,10 +4190,10 @@ function matchShape(gb, shapeBounds, tol) {
         // (and re-read when that or an attribute field changes). The first entry, the state's STATEFP,
         // means no district is selected. Starts on selected_geoid if it is listed.
         var gr = ps.add('group');
-        var geoidCaption = gr.add('statictext', undefined, 'Selected ' + geoidAttr() + ':');
-        geoidCaption.preferredSize.width = 160;
+        gr.add('statictext', undefined, 'District to highlight:').preferredSize.width = 230;
         var geoidList = gr.add('dropdownlist', undefined, []);
         geoidList.preferredSize.width = 320;
+        geoidList.helpTip = 'This district gets Label 1 and its own colours. Choose the first entry, the whole state, to give every district Label 2.';
         var choices = [], loadedFrom = '';
         /**
          * Combines the file and attribute fields into one value, to tell whether the district
@@ -4224,7 +4212,6 @@ function matchShape(gb, shapeBounds, tol) {
         function loadChoices(path, want) {
             choices = [];
             loadedFrom = sourceKey();
-            geoidCaption.text = 'Selected ' + geoidAttr() + ':';
             var f = new File(path);
             if (f.exists) {
                 f.encoding = 'UTF-8';
@@ -4263,52 +4250,65 @@ function matchShape(gb, shapeBounds, tol) {
         pathField.onChange = attrField.onChange = geoidAttrField.onChange = stateAttrField.onChange = function () {
             if (sourceKey() !== loadedFrom) loadChoices(pathField.text, currentGeoid());
         };
-        var styleBox = ps.add('checkbox', undefined, 'Colour the map paths (colours are set at the top of the script)');
+        var styleBox = ps.add('checkbox', undefined, 'Colour the districts');
+        styleBox.helpTip = 'Sets the fill and border of every district. Turn it off to keep the map\'s own colours. The colours are set at the top of the script.';
         styleBox.value = true;
 
-        var p1 = w.add('panel', undefined, 'Label 1: selected district (layer "' + LAYER_PREFIX + ' - label 1")');
+        var p1 = w.add('panel', undefined, 'Label 1: selected district (from Name Attribute)');
         p1.alignChildren = 'left';
-        var re1 = row(p1, 'Regex:', '([^\\s]+)\\s([^\\s]+)$', 20);
-        var trim1 = p1.add('checkbox', undefined, 'Trim leading zeros from group 2');
+        var re1 = row(p1, 'Text to use (regular expression):', '([^\\s]+)\\s([^\\s]+)$', 20,
+            'Picks the label out of the name. The starting value takes the last two words: "Congressional District 23" gives "District 23". It needs two groups in parentheses.');
+        var trim1 = p1.add('checkbox', undefined, 'Remove leading zeros from the number (District 07 becomes District 7)');
         trim1.value = true;
-        var wrap = p1.add('checkbox', undefined, 'Best fit: put group 2 under group 1 if the label leaves its shape');
+        var wrap = p1.add('checkbox', undefined, 'Allow two lines, with the number under the word, if one line doesn\'t fit');
         wrap.value = true;
 
-        var p2 = w.add('panel', undefined, 'Label 2: every other district (layer "' + LAYER_PREFIX + ' - label 2")');
+        var p2 = w.add('panel', undefined, 'Label 2: every other district (from Name Attribute)');
         p2.alignChildren = 'left';
         // Paths with no GEOID (merged ranges) skip the regex and show their whole value.
-        var re2 = row(p2, 'Regex:', '\\d+$', 20);
-        var trim2 = p2.add('checkbox', undefined, 'Trim leading zeros');
+        var re2 = row(p2, 'Text to use (regular expression):', '\\d+$', 20,
+            'Picks the label out of the name. The starting value takes the number at the end: "Congressional District 23" gives "23". Merged districts always show their whole range, such as "28-39".');
+        var trim2 = p2.add('checkbox', undefined, 'Remove leading zeros (07 becomes 7)');
         trim2.value = true;
 
-        var po = w.add('panel', undefined, 'Placement');
+        var po = w.add('panel', undefined, 'Label position and size ("auto" fits the size of the map)');
         po.alignChildren = 'left';
-        po.add('statictext', undefined, '"auto" sizes scale with the map\'s width in this document.');
         var pointRow = po.add('group');
-        pointRow.add('statictext', undefined, 'Label point:').preferredSize.width = 160;
+        pointRow.add('statictext', undefined, 'Label point:').preferredSize.width = 230;
         var pointList = pointRow.add('dropdownlist', undefined, []);
         pointList.preferredSize.width = 200;
+        pointList.helpTip = 'Where each label starts. Labels that would overlap are then moved apart.';
         var pointPick = 0;
         for (var pm = 0; pm < LABEL_POINT_METHODS.length; pm++) {
             pointList.add('item', LABEL_POINT_METHODS[pm].text);
             if (LABEL_POINT_METHODS[pm].id === label_point_method) pointPick = pm;
         }
         pointList.selection = pointPick;
-        var size = row(po, 'Font size, both labels (pt or auto):', String(label_font_size), 6);
-        var prec = row(po, 'Precision (pt or auto):', 'auto', 6);
-        var dot = po.add('checkbox', undefined, 'Also mark each label point with a dot');
-        var dsz = row(po, 'Dot diameter (pt or auto):', 'auto', 6);
-        var exp = po.add('checkbox', undefined, 'Also save an SVG styled with CSS classes, next to the source');
-        exp.value = export_classed_svg;
-        var pngBox = po.add('checkbox', undefined, 'Also save a PNG of the finished map (asks where, suggesting <GEOID>.png)');
-        pngBox.value = export_png;
-        var pngScale = row(po, 'PNG scale (% or auto = ' + png_width_px + ' px wide):', String(png_scale), 6);
+        var pointHint = po.add('statictext', undefined, '');
+        pointHint.preferredSize.width = 560;
+        var size = row(po, 'Label font size (pt or auto):', String(label_font_size), 6,
+            'The size of both labels. A label may be made slightly smaller to fit.');
+        var prec = row(po, 'Label point precision (pt or auto):', 'auto', 6,
+            'How exactly the pole of inaccessibility is found. Leave it on auto unless labels look off-centre; smaller numbers are slower.');
+        var dotRow = po.add('group');
+        var dot = dotRow.add('checkbox', undefined, 'Mark each label point with a dot');
+        dot.preferredSize.width = 230;
+        dot.helpTip = 'Useful for checking or comparing label points. Leave it off for a finished map.';
+        dotRow.add('statictext', undefined, 'Dot diameter (pt or auto):');
+        var dsz = dotRow.add('edittext', undefined, 'auto');
+        dsz.characters = 6;
+        dsz.helpTip = 'The size of the dots, when they are turned on.';
 
-        var pa = w.add('panel', undefined, 'Automate');
-        pa.alignChildren = 'left';
-        var autoBox = pa.add('checkbox', undefined, 'Automate: label every entry in the list and save each one, without prompts');
-        autoBox.value = automate;
-        var orow = pa.add('group');
+        var pf = w.add('panel', undefined, 'Files to save (named after the district, such as 0623, or the state, such as 06)');
+        pf.alignChildren = 'left';
+        var exp = pf.add('checkbox', undefined, 'Save an SVG that can be restyled with CSS');
+        exp.value = export_classed_svg;
+        exp.helpTip = 'Its colours, borders and text sizes are all in one <style> block, so they are easy to edit later.';
+        var pngBox = pf.add('checkbox', undefined, 'Save a PNG image');
+        pngBox.value = export_png;
+        var pngScale = row(pf, 'PNG scale (% or auto = ' + png_width_px + ' px wide):', String(png_scale), 6,
+            '100% is 72 pixels per inch. Illustrator allows about 10 to 776.');
+        var orow = pf.add('group');
         orow.add('statictext', undefined, 'Output folder:');
         var outField = orow.add('edittext', undefined, rememberedOutput());
         outField.characters = 34;
@@ -4321,32 +4321,51 @@ function matchShape(gb, shapeBounds, tol) {
             var f = start.exists ? start.selectDlg('Choose the output folder') : Folder.selectDialog('Choose the output folder');
             if (f) outField.text = f.fsName;
         };
-        pa.add('statictext', undefined, 'With an output folder, the SVG and PNG are saved there instead of next to the source.');
+        pf.add('statictext', undefined, 'If blank, files go next to the source SVG. Without Automate, you are asked where to save the PNG.');
+        outField.helpTip = 'SVG files with the same name are replaced without asking. With Automate, PNG files are too.';
+
+        var pa = w.add('panel', undefined, 'Automate');
+        pa.alignChildren = 'left';
+        var autoBox = pa.add('checkbox', undefined, 'Automate: make and save a map for every entry in the district list, without prompts');
+        autoBox.value = automate;
+        autoBox.helpTip = 'Needs an output folder. The district chosen above is ignored: the whole state and every district each get their own files.';
+
+        /**
+         * Keeps the setup screen in step with its choices: describes the chosen label point
+         * method, and greys out sizes that aren't in use.
+         */
+        function syncFields() {
+            pointHint.text = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].hint;
+            dsz.enabled = !!dot.value;
+            pngScale.enabled = !!pngBox.value;
+        }
+        pointList.onChange = dot.onClick = pngBox.onClick = syncFields;
+        syncFields();
 
         var b = w.add('group');
         b.alignment = 'right';
         b.add('button', undefined, 'Cancel', { name: 'cancel' });
-        b.add('button', undefined, 'OK', { name: 'ok' });
+        b.add('button', undefined, 'Run', { name: 'ok' });
 
         while (true) {
             if (w.show() !== 1) return null;
             var r1, r2;
             try { r1 = new RegExp(re1.text); r2 = new RegExp(re2.text); }
-            catch (e) { alert('Invalid regex: ' + e.message); continue; }
+            catch (e) { alert('The "Text to use" for Label 1 or Label 2 is not a valid regular expression:\n' + e.message); continue; }
             if (!new File(pathField.text).exists) { alert('Choose the SVG file the map came from.'); continue; }
             // A field edited just before OK may not have refreshed the list yet.
             if (sourceKey() !== loadedFrom) {
                 var kept = currentGeoid();
                 loadChoices(pathField.text, kept);
-                if (currentGeoid() !== kept) { alert('The list of districts has changed. Check the selected district, then click OK again.'); continue; }
+                if (currentGeoid() !== kept) { alert('The list of districts has changed. Check the selected district, then click Run again.'); continue; }
             }
             if (choices.length < 2 && !confirm('No path in this SVG has the attribute "' + geoidAttr() +
                 '", so no district can be selected and every path is labelled as a range.\n\nContinue anyway?')) continue;
             var outPath = outField.text.replace(/^\s+|\s+$/g, '');
             if (outPath && !new Folder(outPath).exists) { alert('The output folder does not exist:\n' + outPath); continue; }
             if (autoBox.value && !outPath) { alert('Automate needs an output folder: choose one with Browse...'); continue; }
-            if (autoBox.value && !exp.value && !pngBox.value) { alert('Automate saves files: turn on the SVG export, the PNG export, or both.'); continue; }
-            if (autoBox.value && !choices.length) { alert('The SVG has no entries to automate.'); continue; }
+            if (autoBox.value && !exp.value && !pngBox.value) { alert('Automate saves files: tick "Save an SVG", "Save a PNG image", or both.'); continue; }
+            if (autoBox.value && !choices.length) { alert('The list of districts is empty, so there is nothing to automate.'); continue; }
             if (outPath) rememberOutput(new Folder(outPath).fsName);
             var list = [];
             for (var ci = 0; ci < choices.length; ci++) list.push({ value: choices[ci].value, statefp: choices[ci].statefp });
@@ -4424,13 +4443,15 @@ function matchShape(gb, shapeBounds, tol) {
          * @param {string} label - the field's label
          * @param {string} value - its starting value
          * @param {number} chars - its width in characters
+         * @param {string} tip - help shown when the pointer rests on it
          * @returns {EditText} the field
          */
-        function row(parent, label, value, chars) {
+        function row(parent, label, value, chars, tip) {
             var r = parent.add('group');
-            r.add('statictext', undefined, label).preferredSize.width = 160;
+            r.add('statictext', undefined, label).preferredSize.width = 230;
             var e = r.add('edittext', undefined, value);
             e.characters = chars;
+            e.helpTip = tip;
             return e;
         }
     }
