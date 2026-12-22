@@ -115,7 +115,7 @@ All labels start at the same font size, which scales with the width of the map.
   | Selective (default) | The geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge. |
   | Hybrid | The same, but where the midpoint is unsuitable, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
   | Weighted | A point part of the way along that line, set by **Weight (%)**: 0 is the midpoint and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, Selective's choice is used instead. |
-  | Geographic midpoint | The midpoint, unaltered. In a curved shape it can be outside the shape. |
+  | Geographic midpoint | **For testing only.** The midpoint, unaltered. In a curved shape it can be outside the shape. |
   | Pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
   | Medial axis | Halfway along the shape's spine, the longest line down its centre. If that is too close to the edge, the nearest point along the spine with enough room. |
   | Straight skeleton | The last place left when every side of the shape moves inwards at the same speed. If that is too close to the edge, the pole of inaccessibility. |
@@ -135,10 +135,12 @@ Start with Selective. Try another if labels don't sit where you want them:
 | Labels that look centred, but never at the edge or outside | Selective |
 | The same, but nearer the centre in awkward shapes | Hybrid |
 | To set the balance between centred and roomy yourself | Weighted |
-| The true centre of the area, wherever it falls | Geographic midpoint |
+| To test where the unaltered midpoint falls (not for finished maps) | Geographic midpoint |
 | The most room around each label | Pole of inaccessibility |
 | Labels halfway along long or curved districts | Medial axis |
 | Other ways of finding the widest part, to compare | Straight skeleton, Constrained Delaunay triangulation |
+
+> **Don't use Geographic midpoint for a finished map.** It is included only for testing and comparing label points. It can put a label outside its district, with nothing to show which district it names. Selective uses the same midpoint, but only where it is safely inside.
 
 Medial axis and Straight skeleton take the longest to work out. In an Automate batch, each point is found only once.
 

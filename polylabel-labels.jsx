@@ -402,7 +402,8 @@ var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the
 //                has enough room; otherwise the same as 'selective'
 //   'medial'     medial axis: halfway along the district's spine, the longest line down its
 //                centre, or the nearest point of it with enough room
-//   'midpoint'   the geographic midpoint, unaltered: it can be outside a curved district
+//   'midpoint'   the geographic midpoint, unaltered. For testing point placement only, not for
+//                finished maps: it can be outside a curved district
 //   'pole'       pole of inaccessibility, the point farthest from the district's edges
 //   'skeleton'   straight skeleton: the last place left when every side of the district moves
 //                inwards at the same speed; the pole where that is too close to its edge
@@ -461,7 +462,7 @@ var LABEL_POINT_METHODS = [
     { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
     { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
     { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the midpoint to the pole of inaccessibility, if the whole line has room.' },
-    { id: 'midpoint', text: 'Geographic midpoint', hint: 'The centre of the district\'s area, unaltered. In a curved district it can be outside the district.' },
+    { id: 'midpoint', text: 'Geographic midpoint', hint: 'For testing only, not finished maps: the unaltered centre of the area, which can be outside the district.' },
     { id: 'pole', text: 'Pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' },
     { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its centre. Follows curved shapes.' },
     { id: 'skeleton', text: 'Straight skeleton', hint: 'The last place left when every side of the district moves inwards at the same speed.' },
