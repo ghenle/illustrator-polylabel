@@ -5,7 +5,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 **Terms used below**
 
 - **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
-- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges) its geographic midpoint (the centre of its area), or a point between them, depending on the method chosen. Names in the code call any of them the pole.
+- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the centre of its area), or a point between them, depending on the method chosen. Names in the code call any of them the pole.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
 - **Leader:** a line joining a moved label to its district.

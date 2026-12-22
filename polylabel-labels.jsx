@@ -5,15 +5,16 @@
  * area) or, where that is outside the shape or too close to its edge, at its "pole
  * of inaccessibility" (the point inside the shape farthest from its edges). The
  * pole is found with a port of Mapbox's polylabel
- * (https://github.com/mapbox/polylabel, ISC licence). The setup screen can use
- * the pole for every shape instead.
+ * (https://github.com/mapbox/polylabel, ISC licence). The setup screen also
+ * offers points between the two (Hybrid and Weighted), or the pole for every shape.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
- * opens an SVG, so this script reads the SVG file itself, finds each path's pole
+ * opens an SVG, so this script reads the SVG file itself, finds each path's label point
  * from the file's geometry, and maps it onto the art in the open document.
  *
- * Each shape gets one label, centred on its pole (same font size for both kinds):
+ * Each shape gets one label, starting centred on its label point (same font size for
+ * both kinds) and moved only to avoid overlaps:
  *   Label 1, only for the selected district (its GEOID attribute = selected_geoid):
  *            regex ([^\s]+)\s([^\s]+)$, zeros trimmed from group 2
  *            "Congressional District 07" -> "District 7"

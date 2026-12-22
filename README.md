@@ -2,7 +2,7 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the centre of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. You can also use a point between the two, or the pole of inaccessibility for every district.
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the centre of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Other methods use a point between the two, or the pole of inaccessibility for every district.
 
 The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
@@ -23,7 +23,7 @@ Each run goes through these steps:
 9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
 10. **Save the files.** The SVG is built directly from the source shapes. The PNG is exported by Illustrator from the finished map.
 
-With **Automate** on, these steps repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch.
+With **Automate** on, steps other than the setup screen repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch.
 
 ### How the code is organised
 
@@ -57,7 +57,7 @@ The starting values work for Census SVGs, so for a first map you only need to ch
 | **Selected district** | The district to highlight, and whether to colour the map |
 | **Label 1** | The selected district's text: the pattern that picks it out of the name, whether to remove leading zeros, and whether it may use two lines |
 | **Label 2** | The same for every other district, always on one line |
-| **Label position and size** | Where labels start (see [Starting point](#starting-point)), the font size, and optional dots for checking label points |
+| **Label position and size** | Where labels start (see [Starting point](#starting-point)), the weight for the Weighted method, the font size, and optional dots for checking label points |
 | **Files to save** | Whether to save an SVG and a PNG, the PNG's size, and the output folder |
 | **Automate** | Makes a map for every entry in the list |
 
@@ -121,6 +121,28 @@ All labels start at the same font size, which scales with the width of the map.
 - In a curved district, the midpoint can fall outside the shape. The run summary says how many shapes used another point instead.
 - A point is too close when its distance to the nearest edge is less than half the pole of inaccessibility's (`selective_min_clearance`). Set that to `0` to use every midpoint that is inside its shape.
 - For a shape made of several polygons, the point comes from the largest polygon by area, with its holes taken into account.
+
+#### How each method decides
+
+All of them start with the geographic midpoint and the pole of inaccessibility. A point is **suitable** if it is inside the shape and not too close to its edge.
+
+| | Selective | Hybrid | Weighted |
+|---|---|---|---|
+| Midpoint suitable | Midpoint | Midpoint | Slides along the line, if all of it is suitable. Otherwise the midpoint. |
+| Midpoint not suitable | Pole of inaccessibility | Nearest suitable point to the midpoint, on the line | Pole of inaccessibility |
+
+The line runs straight from the midpoint to the pole of inaccessibility, and each shape has its own. Weighted's percentage is a share of that shape's line, so at the same weight a shape with a long line moves further than one with a short line. At 50%, a 40 pt line moves the label point 20 pt and a 600 pt line moves it 300 pt.
+
+#### Comparing methods
+
+Tick **Mark each label point with a dot**, then run the script once for each method or weight. Use a different output folder each time, because files with the same name are replaced. The dots show the label points themselves, before any label is moved to avoid an overlap. The "Label points" line of the run summary records the method and weight used.
+
+If changing the weight seems to make no difference, check that:
+
+- **Weighted is chosen.** The weight is ignored, and its field greyed out, for the other methods.
+- **The shape's whole line is suitable.** If not, the weight has no effect on that shape. The run summary says how many shapes this applies to.
+- **The line is long enough to notice.** In a compact shape the two points are almost in the same place.
+- **The label wasn't moved.** A label shifted to avoid an overlap no longer shows its label point.
 
 ### Rules that always apply
 
