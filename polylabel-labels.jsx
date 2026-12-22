@@ -1,11 +1,12 @@
 ﻿/**
  * @file polylabel-labels.jsx — Adobe Illustrator (ExtendScript, ES3)
  *
- * Labels each shape of a Census SVG at its "pole of inaccessibility" (the point
- * inside the shape farthest from its edges), using a port of Mapbox's polylabel
- * (https://github.com/mapbox/polylabel, ISC licence), or at its geographic
- * midpoint (the centre of its area), or at whichever suits each shape. The setup
- * screen offers all three.
+ * Labels each shape of a Census SVG at its geographic midpoint (the centre of its
+ * area) or, where that is outside the shape or too close to its edge, at its "pole
+ * of inaccessibility" (the point inside the shape farthest from its edges). The
+ * pole is found with a port of Mapbox's polylabel
+ * (https://github.com/mapbox/polylabel, ISC licence). The setup screen can use
+ * either point for every shape instead.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -391,7 +392,7 @@ var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the
 // farthest from the district's edges), 'midpoint' (geographic midpoint, the centre of its
 // area) or 'selective' (the midpoint, or the pole where the midpoint is outside the
 // district or too close to its edge).
-var label_point_method = 'pole';
+var label_point_method = 'selective';
 // Selective only: the least room a midpoint needs, as a share of the pole's distance to
 // the nearest edge. 0.5 = at least half. Higher values use the pole more often; 0 uses it
 // only when the midpoint is outside.

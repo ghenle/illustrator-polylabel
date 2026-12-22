@@ -2,7 +2,7 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *pole of inaccessibility* (the point inside the shape farthest from its edges), using a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel), then moves labels only where they would collide. It can use each district's *geographic midpoint* (the centre of its area) instead, or choose between the two for each district.
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the centre of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. You can also choose either point for every district.
 
 The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
@@ -112,9 +112,9 @@ All labels start at the same font size, which scales with the width of the map.
 
   | Method | Label point |
   |---|---|
-  | pole of inaccessibility (default) | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
+  | pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
   | geographic midpoint | The centre of the shape's area on the map, its balance point. It looks more central, but may leave less room. |
-  | Selective | The geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge. |
+  | Selective (default) | The geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge. |
 
 - The midpoint is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
 - In a curved district, the midpoint can fall outside the shape. Both midpoint methods use the pole of inaccessibility there instead, and the run summary says how many times.
@@ -183,7 +183,7 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
 | `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
 | `horizontal_preference` | `2` | How many times its length a vertical move counts |
-| `label_point_method` | `'pole'` | Starting choice for the label point: `'pole'`, `'midpoint'` or `'selective'` |
+| `label_point_method` | `'selective'` | Starting choice for the label point: `'pole'`, `'midpoint'` or `'selective'` |
 | `selective_min_clearance` | `0.5` | Selective: least distance to the edge a midpoint needs, as a share of the pole of inaccessibility's. Higher values use the pole more often |
 | `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
 | `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
