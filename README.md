@@ -2,7 +2,7 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the centre of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Other methods use a point between the two, or the pole of inaccessibility for every district.
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the centre of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Other methods use a point between the two, the middle of the district's *medial axis* (its spine), or the pole of inaccessibility for every district.
 
 The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
@@ -17,7 +17,7 @@ Each run goes through these steps:
 3. **Read the SVG.** Each path's name, GEOID and outline are read from the file. In a combined SVG, the visible map is separated from the hidden full set of districts.
 4. **Line up the file and the document.** Comparing the bounds of the two gives the scale and position that turn SVG coordinates into Illustrator ones.
 5. **Colour the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colours.
-6. **Find the label points.** Each shape's label point is found with the method chosen in the setup screen: Selective, Hybrid, Weighted or pole of inaccessibility. If the selected district lies inside a range, a dot is drawn at its point.
+6. **Find the label points.** Each shape's label point is found with the method chosen in the setup screen: Selective, Hybrid, Weighted, Medial axis or pole of inaccessibility. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
 8. **Resolve overlaps.** The script tries several placement orders and keeps the one with the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
 9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
@@ -115,6 +115,7 @@ All labels start at the same font size, which scales with the width of the map.
   | Selective (default) | The geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge. |
   | Hybrid | The same, but where the midpoint is unsuitable, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
   | Weighted | A point part of the way along that line, set by **Weight (%)**: 0 is the midpoint and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, Selective's choice is used instead. |
+  | Medial axis | Halfway along the shape's spine, the longest line down its centre. If that is too close to the edge, the nearest point along the spine with enough room. |
   | pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
 
 - The geographic midpoint is the centre of the shape's area on the map, its balance point. It is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
@@ -124,7 +125,7 @@ All labels start at the same font size, which scales with the width of the map.
 
 #### How each method decides
 
-All of them start with the geographic midpoint and the pole of inaccessibility. A point is **suitable** if it is inside the shape and not too close to its edge.
+Selective, Hybrid and Weighted start with the geographic midpoint and the pole of inaccessibility. A point is **suitable** if it is inside the shape and not too close to its edge.
 
 | | Selective | Hybrid | Weighted |
 |---|---|---|---|
@@ -132,6 +133,10 @@ All of them start with the geographic midpoint and the pole of inaccessibility. 
 | Midpoint not suitable | Pole of inaccessibility | Nearest suitable point to the midpoint, on the line | Pole of inaccessibility |
 
 The line runs straight from the midpoint to the pole of inaccessibility, and each shape has its own. Weighted's percentage is a share of that shape's line, so at the same weight a shape with a long line moves further than one with a short line. At 50%, a 40 pt line moves the label point 20 pt and a 600 pt line moves it 300 pt.
+
+**Medial axis** works differently, and doesn't use the midpoint. The medial axis is the shape's skeleton: the centres of all the circles that fit inside the shape and touch its edge in at least two places. The script finds its longest path, the spine, and uses the point halfway along it. The spine bends with the shape, so this suits long or curved districts. Its widest point isn't used, because that is the pole of inaccessibility.
+
+The medial axis is worked out from about 600 points spaced along the outline (`MEDIAL_SAMPLES`), so it is a close approximation. It takes longer to find than the other points. Where two spots on the spine are equally near the halfway point, a small change to the outline can switch between them.
 
 #### Comparing methods
 
@@ -206,9 +211,9 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
 | `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
 | `horizontal_preference` | `2` | How many times its length a vertical move counts |
-| `label_point_method` | `'selective'` | Starting choice for the label point: `'selective'`, `'hybrid'`, `'weighted'` or `'pole'` |
+| `label_point_method` | `'selective'` | Starting choice for the label point: `'selective'`, `'hybrid'`, `'weighted'`, `'medial'` or `'pole'` |
 | `weighted_position` | `50` | Weighted: starting value for how far the point is from the midpoint to the pole of inaccessibility, in percent |
-| `selective_min_clearance` | `0.5` | Selective, Hybrid and Weighted: least distance to the edge a label point needs, as a share of the pole of inaccessibility's. Higher values leave the midpoint more often |
+| `selective_min_clearance` | `0.5` | Every method except the pole of inaccessibility: least distance to the edge a label point needs, as a share of the pole of inaccessibility's. Higher values leave the midpoint, or the middle of the medial axis, more often |
 | `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
 | `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |
@@ -218,5 +223,7 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
 
 ## Credits
+
+The Medial axis method was suggested by [FlorisSteenkamp/MAT](https://github.com/FlorisSteenkamp/MAT), a library that finds exact medial axes. It needs a modern JavaScript engine, which Illustrator's scripts don't have, so this script uses its own simpler version and none of the library's code.
 
 The pole of inaccessibility algorithm is ported from [mapbox/polylabel](https://github.com/mapbox/polylabel), which is released under the ISC licence; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

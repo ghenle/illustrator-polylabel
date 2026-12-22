@@ -6,7 +6,8 @@
  * of inaccessibility" (the point inside the shape farthest from its edges). The
  * pole is found with a port of Mapbox's polylabel
  * (https://github.com/mapbox/polylabel, ISC licence). The setup screen also
- * offers points between the two (Hybrid and Weighted), or the pole for every shape.
+ * offers points between the two (Hybrid and Weighted), the middle of the shape's
+ * medial axis (its spine), or the pole for every shape.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -91,7 +92,8 @@
  * @property {number} y - y
  * @property {number} distance - distance to the nearest edge
  * @property {boolean} [replaced] - true if the midpoint was outside the shape or too close to
- *   its edge, so Selective or Hybrid used another point, or if Weighted had no clear line
+ *   its edge, so Selective or Hybrid used another point, if Weighted had no clear line, or if the
+ *   middle of the medial axis was too close to the edge
  */
 
 /**
@@ -302,7 +304,7 @@
  * @property {string} outputFolder - output folder, or ''
  * @property {Choice[]} choices - the district list
  * @property {string} pointMethod - how label points are found: 'selective', 'hybrid',
- *   'weighted' or 'pole'
+ *   'weighted', 'medial' or 'pole'
  * @property {number} pointWeight - Weighted: how far from the midpoint to the pole, 0 to 100
  * @property {boolean} style - colour the map paths
  * @property {RegExp} re1 - label 1 regex
@@ -397,13 +399,15 @@ var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the
 //                to the midpoint with enough room, on the line between the two
 //   'weighted'   part of the way along that line (see weighted_position), if every point of it
 //                has enough room; otherwise the same as 'selective'
+//   'medial'     medial axis: halfway along the district's spine, the longest line down its
+//                centre, or the nearest point of it with enough room
 //   'pole'       pole of inaccessibility, the point farthest from the district's edges
 var label_point_method = 'selective';
 // (setup screen) Weighted only: how far along the line, in percent. 0 = at the midpoint,
 // 100 = at the pole.
 var weighted_position = 50;
-// Selective, Hybrid and Weighted: the least room a label point needs, as a share of the pole's distance to
-// the nearest edge. 0.5 = at least half. Higher values leave the midpoint more often; 0 leaves it
+// Every method except 'pole': the least room a label point needs, as a share of the pole's
+// distance to the nearest edge. 0.5 = at least half. Higher values leave the midpoint more often; 0 leaves it
 // only when the midpoint is outside.
 var selective_min_clearance = 0.5;
 var prefer_largest_polygon = true;         // a district in several pieces is labelled on its largest piece
@@ -450,6 +454,7 @@ var LABEL_POINT_METHODS = [
     { id: 'selective', text: 'Selective', hint: 'The geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
     { id: 'hybrid', text: 'Hybrid', hint: 'The nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
     { id: 'weighted', text: 'Weighted', hint: 'Part of the way from the midpoint to the pole of inaccessibility, if the whole line has room.' },
+    { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its centre. Follows curved shapes.' },
     { id: 'pole', text: 'pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' }
 ];
 
@@ -1827,6 +1832,213 @@ function pointTowardsPole(mid, pole, rings) {
     return pole;
 }
 
+// ---- Medial axis ----
+// The medial axis of a shape is its skeleton: the centres of every circle that fits inside it
+// and touches its edge in two or more places. It is found here from points spaced evenly along
+// the outlines: the circles through each triangle of their Delaunay triangulation touch the
+// outline at three places with nothing inside them, so their centres lie on the axis.
+var MEDIAL_SAMPLES = 600;   // points per shape: more is more exact, but slower
+
+/**
+ * Places points evenly along a polygon's outlines, each linked to its neighbours. Outlines are
+ * followed in the direction that keeps the inside of the polygon on the same side.
+ *
+ * @param {Rings} rings - the polygon: its outline, then its holes
+ * @param {number} count - about how many points to place in all
+ * @returns {Object[]} the points as { x, y, prev, next }, where prev and next are indexes
+ */
+function outlineSamples(rings, count) {
+    var total = 0, lengths = [], k, i, j, out = [];
+    for (k = 0; k < rings.length; k++) {
+        var len = 0, r = rings[k];
+        for (i = 0, j = r.length - 1; i < r.length; j = i++) len += Math.sqrt(Math.pow(r[i][0] - r[j][0], 2) + Math.pow(r[i][1] - r[j][1], 2));
+        lengths.push(len);
+        total += len;
+    }
+    for (k = 0; k < rings.length; k++) {
+        if (!lengths[k]) continue;
+        var ring = rings[k], area = 0;
+        for (i = 0, j = ring.length - 1; i < ring.length; j = i++) area += (ring[j][0] - ring[0][0]) * (ring[i][1] - ring[0][1]) - (ring[i][0] - ring[0][0]) * (ring[j][1] - ring[0][1]);
+        if ((area > 0) !== (k === 0)) ring = ring.slice(0).reverse();
+        var n = Math.max(6, Math.round(count * lengths[k] / total)), step = lengths[k] / n, first = out.length;
+        var at = 0, done = 0, a = ring[0];
+        for (i = 1; i <= ring.length && done < n; i++) {
+            var b = ring[i % ring.length], side = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2));
+            while (done < n && side && done * step < at + side) {
+                var t = (done * step - at) / side, id = out.length;
+                // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
+                out.push({ x: a[0] + (b[0] - a[0]) * t + step * 1e-4 * Math.sin(id * 12.9898),
+                    y: a[1] + (b[1] - a[1]) * t + step * 1e-4 * Math.sin(id * 78.233), prev: id - 1, next: id + 1 });
+                done++;
+            }
+            at += side;
+            a = b;
+        }
+        if (out.length > first) { out[first].prev = out.length - 1; out[out.length - 1].next = first; }
+    }
+    return out;
+}
+
+/**
+ * Joins points into triangles whose surrounding circles hold no other point (a Delaunay
+ * triangulation), adding the points from left to right.
+ *
+ * @param {Object[]} pts - the points, each with x and y
+ * @returns {Object[]} the triangles as { v, x, y, r2 }: the indexes of the three points, and the
+ *   circle through them (its centre and squared radius)
+ */
+function delaunayTriangles(pts) {
+    var n = pts.length, order = [], i, j, k;
+    if (n < 3) return [];
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (i = 0; i < n; i++) {
+        order.push(i);
+        x0 = Math.min(x0, pts[i].x); x1 = Math.max(x1, pts[i].x);
+        y0 = Math.min(y0, pts[i].y); y1 = Math.max(y1, pts[i].y);
+    }
+    order.sort(function (a, b) { return pts[a].x - pts[b].x; });
+    // Start with one triangle big enough to hold every point.
+    var size = Math.max(x1 - x0, y1 - y0) || 1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    var all = pts.concat([{ x: cx - 20 * size, y: cy - size }, { x: cx, y: cy + 20 * size }, { x: cx + 20 * size, y: cy - size }]);
+    /**
+     * Makes a triangle and works out the circle through its corners.
+     *
+     * @param {number} a - index of the first point
+     * @param {number} b - index of the second point
+     * @param {number} c - index of the third point
+     * @returns {Object|null} the triangle, or null if the points are in a line
+     */
+    function triangle(a, b, c) {
+        var bx = all[b].x - all[a].x, by = all[b].y - all[a].y, dx = all[c].x - all[a].x, dy = all[c].y - all[a].y;
+        var d = 2 * (bx * dy - by * dx);
+        if (!d) return null;
+        var bl = bx * bx + by * by, dl = dx * dx + dy * dy, ux = (dy * bl - by * dl) / d, uy = (bx * dl - dx * bl) / d;
+        return { v: [a, b, c], x: all[a].x + ux, y: all[a].y + uy, r2: ux * ux + uy * uy };
+    }
+    var open = [triangle(n, n + 1, n + 2)], closed = [];
+    for (k = 0; k < n; k++) {
+        var p = all[order[k]], edges = {}, keep = [];
+        for (i = 0; i < open.length; i++) {
+            var t = open[i], ex = p.x - t.x, ey = p.y - t.y;
+            if (ex > 0 && ex * ex > t.r2) { closed.push(t); continue; }   // no later point can reach it
+            if (ex * ex + ey * ey >= t.r2) { keep.push(t); continue; }
+            for (j = 0; j < 3; j++) {
+                var a = t.v[j], b = t.v[(j + 1) % 3], key = Math.min(a, b) + '_' + Math.max(a, b);
+                if (edges[key]) edges[key] = null; else edges[key] = [a, b];
+            }
+        }
+        // The edges around the hole left by the removed triangles each join to the new point.
+        for (var e in edges) {
+            if (!edges.hasOwnProperty(e) || !edges[e]) continue;
+            var made = triangle(edges[e][0], edges[e][1], order[k]);
+            if (made) keep.push(made);
+        }
+        open = keep;
+    }
+    closed = closed.concat(open);
+    var out = [];
+    for (i = 0; i < closed.length; i++) if (closed[i].v[0] < n && closed[i].v[1] < n && closed[i].v[2] < n) out.push(closed[i]);
+    return out;
+}
+
+/**
+ * Finds the spine of a shape: the longest path along its medial axis. If the shape has several
+ * polygons, only the largest is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object[]} the points of the spine in order, as { x, y, at }, where at is the distance
+ *   from its start; empty if there is none
+ */
+function medialSpine(rings) {
+    var polys = splitPolygons(rings);
+    if (!polys.length || !(polys[0].area > 0)) return [];
+    var pts = outlineSamples(polys[0].rings, MEDIAL_SAMPLES), tris = delaunayTriangles(pts), nodes = [], sides = {}, i, j;
+    for (i = 0; i < tris.length; i++) {
+        var t = tris[i], v = pts[t.v[0]], u = pts[v.prev], w = pts[v.next];
+        // Is the centre inside the shape? The outline's nearest point to it is v, so it is
+        // enough to see which side of the outline it is on there.
+        var left1 = (v.x - u.x) * (t.y - u.y) - (v.y - u.y) * (t.x - u.x) > 0;
+        var left2 = (w.x - v.x) * (t.y - v.y) - (w.y - v.y) * (t.x - v.x) > 0;
+        var corner = (v.x - u.x) * (w.y - v.y) - (v.y - u.y) * (w.x - v.x) > 0;
+        if (corner ? !(left1 && left2) : !(left1 || left2)) continue;
+        var id = nodes.length;
+        nodes.push({ x: t.x, y: t.y, r2: t.r2, links: [] });
+        // Neighbouring triangles are joined, except across the outline itself.
+        for (j = 0; j < 3; j++) {
+            var a = t.v[j], b = t.v[(j + 1) % 3];
+            if (pts[a].next === b || pts[b].next === a) continue;
+            var key = Math.min(a, b) + '_' + Math.max(a, b), other = sides[key];
+            if (other === undefined) { sides[key] = id; continue; }
+            var d = Math.sqrt(Math.pow(nodes[other].x - t.x, 2) + Math.pow(nodes[other].y - t.y, 2));
+            nodes[id].links.push([other, d]);
+            nodes[other].links.push([id, d]);
+        }
+    }
+    if (!nodes.length) return [];
+    /**
+     * Measures the distance along the axis from one point to every other.
+     *
+     * @param {number} from - index of the starting point
+     * @returns {number} index of the farthest point; each point's from and at are set
+     */
+    function measure(from) {
+        var far = from, heap = new MaxHeap(), n;
+        for (n = 0; n < nodes.length; n++) { nodes[n].at = Infinity; nodes[n].from = -1; }
+        nodes[from].at = 0;
+        heap.push({ n: from, max: 0 });
+        while (heap.size()) {
+            var top = heap.pop(), node = nodes[top.n];
+            if (-top.max > node.at) continue;
+            if (node.at > nodes[far].at) far = top.n;
+            for (var l = 0; l < node.links.length; l++) {
+                var next = nodes[node.links[l][0]], at = node.at + node.links[l][1];
+                if (at < next.at) { next.at = at; next.from = top.n; heap.push({ n: node.links[l][0], max: -at }); }
+            }
+        }
+        return far;
+    }
+    // From the roomiest point, the farthest point is one end; the farthest from that is the other.
+    var start = 0;
+    for (i = 1; i < nodes.length; i++) if (nodes[i].r2 > nodes[start].r2) start = i;
+    var spine = [], end = measure(measure(start));
+    for (i = end; i >= 0; i = nodes[i].from) spine.push({ x: nodes[i].x, y: nodes[i].y, at: nodes[i].at });
+    return spine.reverse();
+}
+
+/**
+ * Finds the middle of a shape's medial axis: the point halfway along its spine. If that is too
+ * close to the shape's edge (see selective_min_clearance), the nearest point along the spine
+ * that has enough room is used, or failing that the pole of inaccessibility.
+ *
+ * The widest point of the medial axis isn't used, because that is the pole of inaccessibility.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the point, with replaced = true if it isn't the halfway point
+ */
+function medialPoint(rings, pole) {
+    var spine = medialSpine(rings), used = labelledRings(rings), need = selective_min_clearance * pole.distance, i;
+    if (spine.length) {
+        var half = spine[spine.length - 1].at / 2, x = spine[0].x, y = spine[0].y;
+        for (i = 1; i < spine.length; i++) {
+            if (spine[i].at < half) continue;
+            var a = spine[i - 1], b = spine[i], t = b.at > a.at ? (half - a.at) / (b.at - a.at) : 0;
+            x = a.x + (b.x - a.x) * t;
+            y = a.y + (b.y - a.y) * t;
+            break;
+        }
+        var d = pointToPolygonDist(x, y, used);
+        if (d > 0 && d >= need) return { x: x, y: y, distance: d };
+        spine.sort(function (p, q) { return Math.abs(p.at - half) - Math.abs(q.at - half); });
+        for (i = 0; i < spine.length; i++) {
+            d = pointToPolygonDist(spine[i].x, spine[i].y, used);
+            if (d > 0 && d >= need) return { x: spine[i].x, y: spine[i].y, distance: d, replaced: true };
+        }
+    }
+    pole.replaced = true;
+    return pole;
+}
+
 /**
  * Finds a shape's label point with the chosen method, using only its largest polygon when
  * prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole
@@ -1834,16 +2046,18 @@ function pointTowardsPole(mid, pole, rings) {
  * selective_min_clearance). The hybrid method then uses the nearest suitable point to the
  * midpoint on the line between the two instead (see pointTowardsPole). The weighted method uses
  * a point part of the way along that line, or the selective method's choice if any of the line
- * is unsuitable (see pointAlongLine).
+ * is unsuitable (see pointAlongLine). The medial method uses the middle of the shape's medial
+ * axis (see medialPoint).
  *
  * @param {Rings} rings - the shape's outlines
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid' or 'weighted'
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted' or 'medial'
  * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
  * @returns {Pole} the label point, with replaced = true if the midpoint (or, for weighted, the
- *   line) was unsuitable
+ *   line, or, for medial, the middle of the axis) was unsuitable
  */
 function labelPole(rings, precision, method, weight) {
+    if (method === 'medial') return medialPoint(rings, labelPole(rings, precision));
     if (method === 'selective' || method === 'hybrid' || method === 'weighted') {
         var mid = shapeMidpoint(rings), inside = !!mid && mid.distance > 0;
         var pole = labelPole(rings, precision);
@@ -1869,7 +2083,7 @@ function labelPole(rings, precision, method, weight) {
  * @param {Shape} shape - the shape that keeps the result
  * @param {Rings} rings - the outlines to use
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid' or 'weighted'
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted' or 'medial'
  * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
  * @returns {Pole} the label point
  */
@@ -2971,7 +3185,7 @@ function matchShape(gb, shapeBounds, tol) {
     /**
      * Gets a label point method's name, for the summary.
      *
-     * @param {string} id - 'selective', 'hybrid', 'weighted' or 'pole'
+     * @param {string} id - 'selective', 'hybrid', 'weighted', 'medial' or 'pole'
      * @returns {string} its name in the setup screen
      */
     function pointMethodText(id) {
@@ -3443,6 +3657,7 @@ function matchShape(gb, shapeBounds, tol) {
         copyNote +
         '\nLabel points: ' + pointMethodText(opts.pointMethod) + (opts.pointMethod === 'weighted' ? ', ' + opts.pointWeight + '%' : '') + '.' +
         (poleReplaced && opts.pointMethod === 'weighted' ? ' ' + poleReplaced + ' shape(s) had no clear line from the midpoint to the pole of inaccessibility, so Selective\'s choice was used there.' :
+            poleReplaced && opts.pointMethod === 'medial' ? ' ' + poleReplaced + ' shape(s) had too little room halfway along the medial axis, so the nearest roomier point was used there.' :
             poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
             (opts.pointMethod === 'hybrid' ? 'a point towards the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +

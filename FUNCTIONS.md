@@ -5,7 +5,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 **Terms used below**
 
 - **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
-- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the centre of its area), or a point between them, depending on the method chosen. Names in the code call any of them the pole.
+- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the centre of its area), a point between them, or the middle of its medial axis (its spine), depending on the method chosen. Names in the code call any of them the pole.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
 - **Leader:** a line joining a moved label to its district.
@@ -158,7 +158,7 @@ A label point: where a shape's label starts, inside the shape.
 - `x` (number): x
 - `y` (number): y
 - `distance` (number): distance to the nearest edge
-- `replaced` (boolean, optional): true if the midpoint was outside the shape or too close to its edge, so Selective or Hybrid used another point, or if Weighted had no clear line
+- `replaced` (boolean, optional): true if the midpoint was outside the shape or too close to its edge, so Selective or Hybrid used another point, if Weighted had no clear line, or if the middle of the medial axis was too close to the edge
 
 ### Type: `Cell`
 
@@ -350,7 +350,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `automate` (boolean): true to run every entry
 - `outputFolder` (string): output folder, or ''
 - `choices` (Choice[]): the district list
-- `pointMethod` (string): how label points are found: 'selective', 'hybrid', 'weighted' or 'pole'
+- `pointMethod` (string): how label points are found: 'selective', 'hybrid', 'weighted', 'medial' or 'pole'
 - `pointWeight` (number): Weighted: how far from the midpoint to the pole, 0 to 100
 - `style` (boolean): colour the map paths
 - `re1` (RegExp): label 1 regex
@@ -886,15 +886,61 @@ Finds the nearest point to a shape's midpoint that is inside the shape and far e
 - `rings` (Rings): the shape's outlines
 - **Returns** (Pole): the point
 
+### `outlineSamples(rings, count)`
+
+Places points evenly along a polygon's outlines, each linked to its neighbours. Outlines are followed in the direction that keeps the inside of the polygon on the same side.
+
+- `rings` (Rings): the polygon: its outline, then its holes
+- `count` (number): about how many points to place in all
+- **Returns** (Object[]): the points as { x, y, prev, next }, where prev and next are indexes
+
+### `delaunayTriangles(pts)`
+
+Joins points into triangles whose surrounding circles hold no other point (a Delaunay triangulation), adding the points from left to right.
+
+- `pts` (Object[]): the points, each with x and y
+- **Returns** (Object[]): the triangles as { v, x, y, r2 }: the indexes of the three points, and the circle through them (its centre and squared radius)
+
+### `triangle(a, b, c)`
+
+*Helper inside `delaunayTriangles`.* Makes a triangle and works out the circle through its corners.
+
+- `a` (number): index of the first point
+- `b` (number): index of the second point
+- `c` (number): index of the third point
+- **Returns** (Object or null): the triangle, or null if the points are in a line
+
+### `medialSpine(rings)`
+
+Finds the spine of a shape: the longest path along its medial axis. If the shape has several polygons, only the largest is used.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Object[]): the points of the spine in order, as { x, y, at }, where at is the distance from its start; empty if there is none
+
+### `measure(from)`
+
+*Helper inside `medialSpine`.* Measures the distance along the axis from one point to every other.
+
+- `from` (number): index of the starting point
+- **Returns** (number): index of the farthest point; each point's from and at are set
+
+### `medialPoint(rings, pole)`
+
+Finds the middle of a shape's medial axis: the point halfway along its spine. If that is too close to the shape's edge (see `selective_min_clearance`), the nearest point along the spine that has enough room is used, or failing that the pole of inaccessibility. The widest point of the medial axis isn't used, because that is the pole of inaccessibility.
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (Pole): the point, with replaced = true if it isn't the halfway point
+
 ### `labelPole(rings, precision, method, weight)`
 
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardsPole`). The weighted method uses a point part of the way along that line, or the selective method's choice if any of the line is unsuitable (see `pointAlongLine`).
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardsPole`). The weighted method uses a point part of the way along that line, or the selective method's choice if any of the line is unsuitable (see `pointAlongLine`). The medial method uses the middle of the shape's medial axis (see `medialPoint`).
 
 - `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid' or 'weighted'
+- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted' or 'medial'
 - `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
-- **Returns** (Pole): the label point, with replaced = true if the midpoint (or, for weighted, the line) was unsuitable
+- **Returns** (Pole): the label point, with replaced = true if the midpoint (or, for weighted, the line, or, for medial, the middle of the axis) was unsuitable
 
 ### `shapePole(shape, rings, precision, method, weight)`
 
@@ -903,7 +949,7 @@ Finds a shape's label point once and remembers it, so an automated batch doesn't
 - `shape` (Shape): the shape that keeps the result
 - `rings` (Rings): the outlines to use
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid' or 'weighted'
+- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted' or 'medial'
 - `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
 - **Returns** (Pole): the label point
 
@@ -1264,7 +1310,7 @@ Converts an SVG point to a point in the document.
 
 Gets a label point method's name, for the summary.
 
-- `id` (string): 'selective', 'hybrid', 'weighted' or 'pole'
+- `id` (string): 'selective', 'hybrid', 'weighted', 'medial' or 'pole'
 - **Returns** (string): its name in the setup screen
 
 ### `isSelected(shape)`
