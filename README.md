@@ -34,7 +34,7 @@ With **Automate** on, these steps repeat for every entry in the list. The SVG is
 | Main run and helpers | Everything that works with the Illustrator document, plus the setup screen |
 | Driver at the end | Starts a single run, or the Automate batch and its log |
 
-Every function is documented above its code and in the [function reference](FUNCTIONS.md).
+Every function is documented above its code in [JSDoc](https://jsdoc.app/) format, and in the [function reference](FUNCTIONS.md), which also lists the Illustrator functions the script uses.
 
 ## Usage
 

@@ -1,18 +1,20 @@
 # Function reference
 
-Every named function in `polylabel-labels.jsx`, grouped by what it does. The same documentation sits above each function in the script, often in more detail. For how the parts work together, see the overview in the [README](README.md).
+Every named function in `polylabel-labels.jsx`, grouped by what it does, with the Illustrator functions each one uses. The same documentation sits above each function in the script as [JSDoc](https://jsdoc.app/) comments, often in more detail. For how the parts work together, see the overview in the [README](README.md).
 
 **Terms used below**
 
-- **Ring:** one closed outline, as an array of `[x, y]` points. A shape is an array of rings; a ring inside another is a hole.
+- **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
 - **Label point (pole):** the point inside a shape farthest from its edges.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
-- **Leader:** a line joining a moved label to its district, stored as `[x1, y1, x2, y2]`.
+- **Leader:** a line joining a moved label to its district.
 - **Callout:** the label of a selected district that lies inside a range and is shown as a dot.
 
 **Sections**
 
+- [Illustrator functions used](#illustrator-functions-used)
+- [Types](#types)
 - [Running the script](#running-the-script)
 - [Finding the label point (polylabel)](#finding-the-label-point-polylabel)
 - [Reading the SVG](#reading-the-svg)
@@ -27,18 +29,366 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does. The sam
 - [Restoring the original art](#restoring-the-original-art)
 - [The setup screen](#the-setup-screen)
 
+## Illustrator functions used
+
+The script calls these functions, properties and constants from Illustrator and its script engine, ExtendScript. Names link to the community-maintained copy of Adobe's scripting guides at docsforadobe.dev. The calculation functions, in the sections from "Finding the label point" to "Colours, sizes and matching", use none of them.
+
+The `#target illustrator` line at the top of the script is an ExtendScript [preprocessor directive](https://extendscript.docsforadobe.dev/extendscript-tools-features/preprocessor-directives/#target-name) that makes the script run in Illustrator.
+
+### The Illustrator application
+
+| Name | What the script uses it for | Used by |
+|---|---|---|
+| [`app.documents`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationdocuments) | The open documents. Checked to make sure a map is open. | [`polylabelRun`](#polylabelrunpreset) |
+| [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument) | The document in front, which is the one that gets labelled. | [`polylabelRun`](#polylabelrunpreset) |
+| [`app.redraw()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationredraw) | Makes Illustrator lay out text and update the screen. Text has no reliable size until this runs. | [`redraw`](#redraw) |
+| `app.executeMenuCommand()` | Runs a menu command by its internal name. Used for Pathfinder's Minus Front (`Live Pathfinder Subtract`) and then `expandStyle`. The scripting guide doesn't document this function, so it has no link. | [`subtractFront`](#subtractfrontback-front) |
+| [`app.textFonts, getByName()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFonts/#textfontsgetbyname) | The installed fonts, searched for a bold font for label 1. | [`label1Font`](#label1font) |
+
+### Documents and layers
+
+| Name | What the script uses it for | Used by |
+|---|---|---|
+| [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection) | The selected art. It sets the map's position, and is cleared before exporting. | [`polylabelRun`](#polylabelrunpreset), [`subtractFront`](#subtractfrontback-front), [`restoreOrSnapshot`](#restoreorsnapshot) |
+| [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname) | The document's file, suggested as the source SVG. | [`polylabelRun`](#polylabelrunpreset) |
+| [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers) | The document's top-level layers. | [`polylabelRun`](#polylabelrunpreset), [`addLayers`](#addlayerslayers), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot), [`walk`](#walklayers-prefix), [`removeScriptLayers`](#removescriptlayerskeep), [`newLayer`](#newlayername) |
+| [`Document.groupItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentgroupitems) | Every group in the document, searched for the map group. | [`allContainers`](#allcontainers) |
+| [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile) | Exports the finished map as a PNG. | [`polylabelRun`](#polylabelrunpreset) |
+| [`ExportOptionsPNG24`](https://ai-scripting.docsforadobe.dev/jsobjref/ExportOptionsPNG24/#exportoptionspng24artboardclipping) | The PNG's scale, transparency, anti-aliasing and cropping. | [`polylabelRun`](#polylabelrunpreset) |
+| [`Layers.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layers/#layersadd) | Adds a layer for labels, leaders, dots or the snapshot. | [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot), [`newLayer`](#newlayername) |
+| [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible) | Shows, hides, locks or unlocks a layer. | [`setContainerHidden`](#setcontainerhiddenc-hide), [`collectLayerItems`](#collectlayeritemslayers-out), [`takeSnapshot`](#takesnapshot), [`withLayerOpen`](#withlayeropenlayer-fn), [`removeScriptLayers`](#removescriptlayerskeep) |
+| [`Layer.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerremove) | Deletes one of the script's layers. | [`polylabelRun`](#polylabelrunpreset), [`removeScriptLayers`](#removescriptlayerskeep) |
+
+### Paths, groups and other art
+
+| Name | What the script uses it for | Used by |
+|---|---|---|
+| [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename) | The kind of object, such as `PathItem`, `GroupItem` or `Layer`. | [`polylabelRun`](#polylabelrunpreset), [`walk`](#walkitems), [`shapeCount`](#shapecountc), [`isInside`](#isinsideitem-container), [`setContainerHidden`](#setcontainerhiddenc-hide), [`containerNames`](#containernames), [`findNamed`](#findnamedgroup-prefix-out), [`walk`](#walkit), [`itemRings`](#itemringsitem), [`subtractFront`](#subtractfrontback-front), [`collectShapes`](#collectshapesitems-out), [`applyPathStyle`](#applypathstyleitem-st), [`takeSnapshot`](#takesnapshot), [`withLayerOpen`](#withlayeropenlayer-fn), [`inScriptLayer`](#inscriptlayeritem) |
+| [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems) | The art inside a layer or group. | [`polylabelRun`](#polylabelrunpreset), [`walk`](#walkitems), [`findNamed`](#findnamedgroup-prefix-out), [`walk`](#walkit), [`subtractFront`](#subtractfrontback-front), [`collectShapes`](#collectshapesitems-out), [`collectLayerItems`](#collectlayeritemslayers-out), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot) |
+| [`PageItem.geometricBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemgeometricbounds) | An item's bounds without its border: left, top, right, bottom. | [`polylabelRun`](#polylabelrunpreset), [`walk`](#walkit), [`artBounds`](#artboundsitems) |
+| [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden) | Whether an item is hidden. | [`polylabelRun`](#polylabelrunpreset), [`setContainerHidden`](#setcontainerhiddenc-hide), [`subtractFront`](#subtractfrontback-front), [`collectShapes`](#collectshapesitems-out), [`collectLayerItems`](#collectlayeritemslayers-out), [`takeSnapshot`](#takesnapshot) |
+| [`PageItem.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemlocked) | Whether an item is locked. | [`polylabelRun`](#polylabelrunpreset), [`restoreOrSnapshot`](#restoreorsnapshot) |
+| [`PageItem.parent`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemparent) | The group or layer that holds an item. | [`isInside`](#isinsideitem-container), [`subtractFront`](#subtractfrontback-front), [`withLayerOpen`](#withlayeropenlayer-fn), [`inScriptLayer`](#inscriptlayeritem) |
+| [`PageItem.selected`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemselected) | Selects an item, so that a menu command acts on it. | [`subtractFront`](#subtractfrontback-front) |
+| [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate) | Copies an item. Groups and text have the same method. | [`polylabelRun`](#polylabelrunpreset), [`textLineRects`](#textlinerectstf), [`subtractFront`](#subtractfrontback-front), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot) |
+| [`PathItem.move()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemmove) | Moves an item to another place in the layers. Groups have the same method. | [`subtractFront`](#subtractfrontback-front) |
+| [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove) | Deletes an item. Groups and text have the same method. | [`polylabelRun`](#polylabelrunpreset), [`label1Font`](#label1font), [`textLineRects`](#textlinerectstf), [`subtractFront`](#subtractfrontback-front), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot) |
+| [`zOrder()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemzorder) | Moves art or a layer to the front or back. | [`polylabelRun`](#polylabelrunpreset), [`takeSnapshot`](#takesnapshot) |
+| [`PageItem.translate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtranslate) | Moves an item by a distance. Used to put labels in place. | [`polylabelRun`](#polylabelrunpreset) |
+| [`GroupItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/GroupItems/#groupitemsadd) | Creates a group. | [`subtractFront`](#subtractfrontback-front) |
+| [`PathItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsadd) | Creates an empty path, used for a leader. | [`polylabelRun`](#polylabelrunpreset) |
+| [`PathItem.setEntirePath()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemsetentirepath) | Sets a path's points, used for a leader's two ends. | [`polylabelRun`](#polylabelrunpreset) |
+| [`PathItems.ellipse()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsellipse) | Draws a circle, used for dots. | [`polylabelRun`](#polylabelrunpreset) |
+| [`CompoundPathItem.pathItems`](https://ai-scripting.docsforadobe.dev/jsobjref/CompoundPathItem/#compoundpathitempathitems) | The separate outlines of a compound path. | [`itemRings`](#itemringsitem), [`applyPathStyle`](#applypathstyleitem-st) |
+| [`PathItem.pathPoints`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitempathpoints) | A path's points. | [`itemRings`](#itemringsitem) |
+| [`PathPoint.anchor`](https://ai-scripting.docsforadobe.dev/jsobjref/PathPoint/#pathpointanchor) | The position of a path point. | [`itemRings`](#itemringsitem) |
+| [`PathItem.closed, clipping, guides`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemclosed) | Tell map shapes apart from open lines, clipping masks and guides. | [`walk`](#walkitems), [`collectShapes`](#collectshapesitems-out), [`collectLayerItems`](#collectlayeritemslayers-out) |
+| [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor) | A path's fill and border. | [`polylabelRun`](#polylabelrunpreset), [`applyPathStyle`](#applypathstyleitem-st) |
+| [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred) | A colour made from red, green and blue. | [`polylabelRun`](#polylabelrunpreset), [`rgb`](#rgbsetting) |
+
+### Text
+
+| Name | What the script uses it for | Used by |
+|---|---|---|
+| [`TextFrameItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItems/#textframeitemsadd) | Creates a text label. | [`newLabelFrame`](#newlabelframelayer-text-size-color-font), [`label1Font`](#label1font) |
+| [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents) | A label's text. `\r` starts a new line. | [`setFrameText`](#setframetexttf-text-size-color-font), [`label1Font`](#label1font), [`textLineRects`](#textlinerectstf) |
+| [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes) | Font, size and colour of text. | [`polylabelRun`](#polylabelrunpreset), [`setFrameText`](#setframetexttf-text-size-color-font), [`label1Font`](#label1font) |
+| [`TextRange.paragraphAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangeparagraphattributes) | Paragraph settings, used to centre labels. | [`setFrameText`](#setframetexttf-text-size-color-font) |
+| [`TextFrameItem.createOutline()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcreateoutline) | Turns text into paths. A temporary copy is outlined to measure the letters. | [`textLineRects`](#textlinerectstf) |
+
+### Constants
+
+| Name | What the script uses it for | Used by |
+|---|---|---|
+| [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement) | Where a copied or moved item goes. | [`polylabelRun`](#polylabelrunpreset), [`subtractFront`](#subtractfrontback-front), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot) |
+| [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod) | Bring to front or send to back. | [`polylabelRun`](#polylabelrunpreset), [`takeSnapshot`](#takesnapshot) |
+| [`Justification`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#justification) | Text alignment. | [`setFrameText`](#setframetexttf-text-size-color-font) |
+| [`StrokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokecap) | The shape of a line's ends. | [`polylabelRun`](#polylabelrunpreset) |
+| [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype) | The export file type. | [`polylabelRun`](#polylabelrunpreset) |
+
+### ScriptUI and ExtendScript
+
+| Name | What the script uses it for | Used by |
+|---|---|---|
+| [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/) | The setup screen and the progress windows. | [`showDialog`](#showdialogsvgpath-fromselection), [`makeProgress`](#makeprogresstotal), [`driver`](#driver) |
+| [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show) | Opens, refreshes or closes a window. | [`showDialog`](#showdialogsvgpath-fromselection), [`makeProgress`](#makeprogresstotal), [`update`](#updatei), [`close`](#close), [`driver`](#driver) |
+| [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/) | Adds a panel, field, checkbox, list, button or progress bar. | [`showDialog`](#showdialogsvgpath-fromselection), [`attrRow`](#attrrowlabel-value), [`row`](#rowparent-label-value-chars), [`makeProgress`](#makeprogresstotal), [`driver`](#driver) |
+| [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert) | Shows a message. | [`polylabelRun`](#polylabelrunpreset), [`say`](#saymsg), [`showDialog`](#showdialogsvgpath-fromselection), [`driver`](#driver) |
+| [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm) | Asks a yes-or-no question. | [`polylabelRun`](#polylabelrunpreset), [`showDialog`](#showdialogsvgpath-fromselection) |
+| [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/) | A file on disk. | [`polylabelRun`](#polylabelrunpreset), [`loadChoices`](#loadchoicespath-want), [`showDialog`](#showdialogsvgpath-fromselection), [`outputPrefsFile`](#outputprefsfile), [`driver`](#driver) |
+| [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen) | Reads or writes a file. | [`polylabelRun`](#polylabelrunpreset), [`pngInfo`](#pnginfof), [`loadChoices`](#loadchoicespath-want), [`rememberedOutput`](#rememberedoutput), [`rememberOutput`](#rememberoutputpath), [`driver`](#driver) |
+| [`File.copy(), remove()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filecopy) | Copies or deletes a file. Used to check a PNG before saving it under its final name. | [`polylabelRun`](#polylabelrunpreset) |
+| [`File.saveDlg()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filesavedlg) | Asks where to save the PNG. | [`polylabelRun`](#polylabelrunpreset) |
+| [`File.openDialog()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopendialog) | Asks for the source SVG. | [`browse.onClick`](#browseonclick) |
+| [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/) | Folders on disk, including the temporary and user settings folders, and the output folder picker. | [`polylabelRun`](#polylabelrunpreset), [`outBrowse.onClick`](#outbrowseonclick), [`showDialog`](#showdialogsvgpath-fromselection), [`outputPrefsFile`](#outputprefsfile) |
+| [`$.os`](https://extendscript.docsforadobe.dev/extendscript-tools-features/dollar-object/#os) | The operating system, which decides the Save dialog's file filter. | [`polylabelRun`](#polylabelrunpreset) |
+
+## Types
+
+The function entries below use these names for the script's own data. `[]` after a type means an array of them. Types such as `PathItem`, `Layer` and `File` are Illustrator's and ExtendScript's own.
+
+### Type: `Point`
+
+One position, as [x, y].
+
+### Type: `Ring`
+
+One closed outline. A ring inside another ring is a hole.
+
+### Type: `Rings`
+
+All the outlines of a shape.
+
+### Type: `Segment`
+
+A straight line, as [x1, y1, x2, y2]. A leader starts at its label's end.
+
+### Type: `Matrix`
+
+An SVG transform, as [a, b, c, d, e, f].
+
+### Type: `Bounds`
+
+Bounds in an Illustrator document, as [left, top, right, bottom] in points.
+
+### Type: `Pole`
+
+A label point: the point inside a shape farthest from its edges.
+
+- `x` (number): x
+- `y` (number): y
+- `distance` (number): distance to the nearest edge
+
+### Type: `Cell`
+
+A square being searched by polylabel.
+
+- `x` (number): centre x
+- `y` (number): centre y
+- `h` (number): half its size
+- `d` (number): signed distance from its centre to the shape's edge
+- `max` (number): best distance any point in it could have
+- `near` (number, optional): index of the edge nearest its centre
+
+### Type: `Shape`
+
+One path of the source SVG.
+
+- `attr` (string or null): its label text (Name Attribute)
+- `geoid` (string or null): its GEOID, or null for a range
+- `group` (string): id of the group it is in, or ''
+- `rings` (Rings): its outlines in SVG units
+- `poleMemo` (Object, optional): its label point, once found (see shapePole)
+
+### Type: `SplitShapes`
+
+The SVG's paths, sorted into map and hidden.
+
+- `map` (Shape[]): the paths shown on the map
+- `hidden` (Shape[]): the hidden full set of districts
+- `rangeGroupId` (string or null): id of the map group in a combined SVG
+- `hiddenGroupId` (string or null): id of the hidden group
+
+### Type: `SelectedInfo`
+
+The selected district and where it was found.
+
+- `shape` (Shape): its shape
+- `fromHidden` (boolean): true if it is only in the hidden group
+- `range` (Shape or null, optional): the range that contains it
+- `number` (number or null, optional): its district number
+
+### Type: `Choice`
+
+One entry of the setup screen's district list.
+
+- `value` (string or null): the GEOID, or null for the whole state
+- `statefp` (string, optional): the state's FIPS code (first entry only)
+- `text` (string, optional): the text shown
+
+### Type: `Size`
+
+The size of a label's box.
+
+- `w` (number): width
+- `h` (number): height
+
+### Type: `Box`
+
+A box, by its centre and half sizes.
+
+- `x` (number): centre x
+- `y` (number): centre y
+- `hw` (number): half its width
+- `hh` (number): half its height
+
+### Type: `TextRect`
+
+The box around one line of text, in SVG units.
+
+- `x0` (number): left
+- `y0` (number): top
+- `x1` (number): right
+- `y1` (number): bottom
+
+### Type: `LabelVersion`
+
+One way of wrapping a label.
+
+- `w` (number): width
+- `h` (number): height
+- `lines` (number): how many lines
+- `text` (string[]): the lines
+
+### Type: `LabelItem`
+
+A label to place, in SVG units.
+
+- `x` (number): label point x
+- `y` (number): label point y
+- `w` (number): width
+- `h` (number): height
+- `rings` (Rings): its shape's outlines
+- `area` (number): its shape's area
+- `fixed` (boolean): true for the selected label, which is placed first
+- `callout` (boolean): true if its district is shown only as a dot
+- `alts` (LabelVersion[] or null): its wrappings, fewest lines first
+- `alt` (number): index of the wrapping in use
+- `bounds` (number[], optional): its shape's bounds, once worked out
+- `spots` (Array, optional): possible spots on its shape, once worked out
+
+### Type: `Placement`
+
+Where a label goes.
+
+- `x` (number): centre x
+- `y` (number): centre y
+- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its centre inside), 'outside' or 'unresolved' (no clear spot)
+- `leader` (Segment or null): its leader line
+- `scale` (number, optional): size to use, 1 = full size
+- `alt` (number, optional): index of the wrapping to use
+- `crossing` (boolean, optional): true if its leader crosses another label
+- `blank` (boolean, optional): true if it covers no district
+
+### Type: `PlacementOptions`
+
+Options for resolveLabels, with lengths in SVG units.
+
+- `gap` (number): clear space between labels
+- `maxR` (number): how far to search
+- `vertical` (number): how many times its length a vertical move counts
+- `obstacles` (Box[] or null): boxes no label may cover
+- `shrink` (number): most a label may shrink (0.07 = 7%)
+- `minLeader` (number): shortest leader allowed
+- `preferBlank` (boolean): callouts prefer blank areas
+- `blankReach` (number): how many times further to look for a blank area
+- `passes` (number, optional): most passes to try
+
+### Type: `LabelRecord`
+
+A label being created, with its text frame. Only the main properties are listed.
+
+- `kind` (number): 1 or 2
+- `key` (string): its parent key
+- `pole` (Pole): its label point
+- `rings` (Rings): its shape's outlines
+- `tf` (TextFrame): its text frame
+- `versions` (Array): its wrappings, as lists of lines
+- `exp` (Object): its entry in the exported SVG
+
+### Type: `PathStyle`
+
+How a map path is drawn.
+
+- `fill` (RGBColor): fill colour
+- `stroke` (RGBColor): border colour
+- `width` (number): border width in points
+
+### Type: `CssSettings`
+
+Values for the exported SVG's style block. Colours are CSS colours; sizes are in points.
+
+- `defFill` (string): default fill
+- `defStroke` (string): default border colour
+- `defWidth` (number): default border width
+- `selFill` (string): selected fill
+- `selStroke` (string): selected border colour
+- `selWidth` (number): selected border width
+- `defLabel` (string): label 2 colour
+- `selLabel` (string): label 1 colour
+- `fontSize` (number): full label size
+- `bold` (boolean): true for a bold label 1
+- `fontFamily` (string): CSS font list
+- `shrink` (number): most a label may shrink
+- `leaderColor` (string or null): colour for every leader, or null to match the labels
+- `leaderWidth` (number or null): width for every leader, or null to match the borders
+
+### Type: `ExportData`
+
+Everything drawn in the exported SVG. Positions are in SVG units and dot radii in points.
+
+- `box` (Object): the map's bounds: { minX, minY, maxX, maxY }
+- `scale` (number): points per SVG unit
+- `title` (string): the SVG's title
+- `css` (CssSettings): styling
+- `paths` (Object[]): districts: { classes, geoid, name, rings }
+- `labels` (Object[]): labels: { classes, geoid, name, x, y, lines }
+- `leaders` (Object[], optional): leader lines: { classes, x1, y1, x2, y2 }
+- `markers` (Object[], optional): district dots: { classes, geoid, name, x, y, r }
+- `dots` (Object[], optional): label point dots: { x, y, r }
+
+### Type: `RunOptions`
+
+The choices made in the setup screen. Sizes can be 'auto'.
+
+- `svgPath` (string): the source SVG
+- `attr` (string): Name Attribute
+- `geoidAttr` (string): GEOID Attribute
+- `geoid` (string or null): selected GEOID, or null for the whole state
+- `statefp` (string): the state's FIPS code
+- `automate` (boolean): true to run every entry
+- `outputFolder` (string): output folder, or ''
+- `choices` (Choice[]): the district list
+- `style` (boolean): colour the map paths
+- `re1` (RegExp): label 1 regex
+- `re2` (RegExp): label 2 regex
+- `trimZeros1` (boolean): trim zeros in label 1
+- `trimZeros2` (boolean): trim zeros in label 2
+- `wrap` (boolean): let label 1 wrap
+- `fontSize` (number or string): label size in points
+- `precision` (number or string): polylabel precision in points
+- `dot` (boolean): draw a dot at every label point
+- `dotSize` (number or string): that dot's diameter in points
+- `exportSvg` (boolean): save the SVG
+- `exportPng` (boolean): save the PNG
+- `pngScale` (number or string): PNG scale in percent
+- `automated` (boolean, optional): set by the driver: no dialogs or alerts
+- `cache` (Object, optional): set by the driver: { shapes }, the parsed SVG shared by a batch
+
+### Type: `RunResult`
+
+What an automated run reports to the driver.
+
+- `problems` (string[]): anything that went wrong
+- `summary` (string): the full summary
+- `line` (string): a one-line summary
+
 ## Running the script
 
 ### `polylabelRun(preset)`
 
 Does one complete labelling run: restores the original art, shows the setup screen (unless given a preset), reads the SVG, colours the map, places the labels, saves the files and reports a summary. The settings and every function except the driver live inside it.
 
-- `preset` (Object or null): null for an interactive run, or the options of an automated run (see showDialog, plus automated and cache)
-- **Returns** (Object or undefined): { automate: options } when Automate was ticked; { problems, summary, line } from an automated run; otherwise nothing
+- `preset` (RunOptions or null): null for an interactive run, or the options of an automated run
+- **Returns** (Object or RunResult or undefined): { automate: RunOptions } when Automate was ticked; a RunResult from an automated run; otherwise nothing
+- **Throws** (Object): { polylabelAbort, message } when an automated run can't continue
+- **Illustrator:** [`app.documents`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationdocuments), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert), [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument), [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm), [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection), [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname), [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred), [`PageItem.geometricBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemgeometricbounds), [`zOrder()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemzorder), [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod), [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement), [`PageItem.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemlocked), [`PathItems.ellipse()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsellipse), [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor), [`PageItem.translate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtranslate), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`PathItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsadd), [`PathItem.setEntirePath()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemsetentirepath), [`StrokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokecap), [`Layer.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerremove), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`File.saveDlg()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filesavedlg), [`$.os`](https://extendscript.docsforadobe.dev/extendscript-tools-features/dollar-object/#os), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/), [`ExportOptionsPNG24`](https://ai-scripting.docsforadobe.dev/jsobjref/ExportOptionsPNG24/#exportoptionspng24artboardclipping), [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile), [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype), [`File.copy(), remove()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filecopy)
 
 ### `driver`
 
 An unnamed function that runs as soon as the script loads. Does one interactive run and, if Automate was ticked, one automated run per entry in the list, with a progress window, a log file and a final message.
+
+- **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert)
 
 ## Finding the label point (polylabel)
 
@@ -46,9 +396,9 @@ An unnamed function that runs as soon as the script loads. Does one interactive 
 
 Finds the pole of inaccessibility: the point inside a shape that is farthest from its edges. It covers the shape with square cells and keeps splitting the most promising one until no cell can beat the best point by more than the precision.
 
-- `rings` (Array): the shape's outlines, each an array of [x, y] points
-- `precision` (number): how close to the true optimum to get, in the rings' units (default 1)
-- **Returns** (Object): { x, y, distance }
+- `rings` (Rings): the shape's outlines, each an array of [x, y] points
+- `precision` (number, optional): how close to the true optimum to get, in the rings' units (default 1)
+- **Returns** (Pole): the label point
 
 ### `addCell(cx, cy, ch, near)`
 
@@ -75,8 +425,8 @@ Makes a search cell with its signed distance and the best distance any point in 
 - `x` (number): centre x
 - `y` (number): centre y
 - `h` (number): half the cell's size (0 for a single point)
-- `rings` (Array): the shape's outlines
-- **Returns** (Object): { x, y, h, d: distance, max: best possible distance }
+- `rings` (Rings): the shape's outlines
+- **Returns** (Cell): the cell
 
 ### `pointToPolygonDist(x, y, rings)`
 
@@ -84,7 +434,7 @@ Signed distance from a point to a shape's nearest edge: positive inside, negativ
 
 - `x` (number): point x
 - `y` (number): point y
-- `rings` (Array): the shape's outlines
+- `rings` (Rings): the shape's outlines
 - **Returns** (number): signed distance
 
 ### `segDistSq(px, py, a, b)`
@@ -93,16 +443,16 @@ Squared distance from a point to a line segment.
 
 - `px` (number): point x
 - `py` (number): point y
-- `a` (Array): segment start [x, y]
-- `b` (Array): segment end [x, y]
+- `a` (Point): segment start [x, y]
+- `b` (Point): segment end [x, y]
 - **Returns** (number): squared distance
 
 ### `centroidCell(rings)`
 
 Makes a cell at the centroid of the shape's largest ring, a good first guess for the search.
 
-- `rings` (Array): the shape's outlines
-- **Returns** (Object): a cell (see makeCell)
+- `rings` (Rings): the shape's outlines
+- **Returns** (Cell): the cell
 
 ### `MaxHeap()`
 
@@ -118,13 +468,13 @@ Number of cells in the queue.
 
 Adds a cell to the queue.
 
-- `item` (Object): a cell with a max value
+- `item` (Cell): a cell with a max value
 
 ### `MaxHeap.prototype.pop()`
 
 Removes the cell with the highest max.
 
-- **Returns** (Object): that cell
+- **Returns** (Cell): that cell
 
 ## Reading the SVG
 
@@ -149,7 +499,7 @@ Reads every &lt;path&gt; in the SVG, with all group transforms applied, so coord
 - `svgText` (string): the SVG file's text
 - `attrName` (string): attribute holding the label text
 - `idAttrName` (string): attribute holding the GEOID
-- **Returns** (Array): [{ attr: label text or null, geoid: GEOID or null, group: id of the nearest enclosing group that has one, or '', rings }]
+- **Returns** (Shape[]): one shape per path
 
 ### `geoidChoices(svgText, attrName, idAttrName, stateAttrName)`
 
@@ -159,7 +509,7 @@ Builds the setup screen's district list: the state's entry first, then every dis
 - `attrName` (string): attribute holding the label text
 - `idAttrName` (string): attribute holding the GEOID
 - `stateAttrName` (string): attribute holding the state's FIPS code
-- **Returns** (Array): [{ value: GEOID or null, statefp (first entry only), text }]
+- **Returns** (Choice[]): the list
 
 ### `getAttr(attrs, name)`
 
@@ -180,23 +530,23 @@ Reads one attribute from the text of a tag, decoding the basic XML entities.
 
 Multiplies two SVG transform matrices; the result applies m2 first, then m1.
 
-- `m1` (Array): outer matrix [a, b, c, d, e, f]
-- `m2` (Array): inner matrix
-- **Returns** (Array): the combined matrix
+- `m1` (Matrix): outer matrix [a, b, c, d, e, f]
+- `m2` (Matrix): inner matrix
+- **Returns** (Matrix): the combined matrix
 
 ### `parseTransform(s)`
 
 Converts an SVG transform attribute (matrix, translate, scale, rotate, skewX, skewY, in any combination) to one matrix.
 
 - `s` (string or null): the attribute's value
-- **Returns** (Array or null): [a, b, c, d, e, f], or null if there is no transform
+- **Returns** (Matrix or null): the matrix, or null if there is no transform
 
 ### `parsePathD(d)`
 
 Converts path data to rings of points. Curves are reduced to their end points.
 
 - `d` (string): the path's "d" attribute
-- **Returns** (Array): rings, each with at least three [x, y] points
+- **Returns** (Rings): the rings, each with at least three points
 
 ### `isCmd(t)`
 
@@ -227,7 +577,7 @@ Converts path data to rings of points. Curves are reduced to their end points.
 Splits path data into command letters and numbers.
 
 - `d` (string): the path's "d" attribute
-- **Returns** (Array): command letters as strings, numbers as numbers
+- **Returns** (Array.<(string or number)>): command letters as strings, numbers as numbers
 
 ## Label text and map layout
 
@@ -252,7 +602,7 @@ Makes label 2, the text for an unselected district, from the part of the name it
 Makes a range's label: its whole value, optionally with one district number taken out.
 
 - `value` (string or null): the path's name attribute
-- `exclude` (number or null): district number to leave out, or null
+- `exclude` (number or null, optional): district number to leave out, or null
 - **Returns** (string or null): the label, or null if nothing is left
 
 ### `parseRange(s)`
@@ -260,13 +610,13 @@ Makes a range's label: its whole value, optionally with one district number take
 Expands range text such as "28-39, 41-47" to its district numbers, sorted and without duplicates.
 
 - `s` (string): the range text
-- **Returns** (Array or null): the numbers, or null if the text isn't a list of numbers and ranges
+- **Returns** (number[] or null): the numbers, or null if the text isn't a list of numbers and ranges
 
 ### `formatRange(nums)`
 
 Turns sorted numbers back into range text such as "28-39, 41, 43-47".
 
-- `nums` (Array): sorted district numbers
+- `nums` (number[]): sorted district numbers
 - **Returns** (string): the range text
 
 ### `rangeLines(text, k)`
@@ -275,7 +625,7 @@ Splits a range label at its commas into lines of balanced length.
 
 - `text` (string): the range label
 - `k` (number): how many lines to make
-- **Returns** (Array or null): the lines, or null if the label has too few parts
+- **Returns** (string[] or null): the lines, or null if the label has too few parts
 
 ### `len(a, b)`
 
@@ -304,9 +654,9 @@ Gets the district number from a GEOID by skipping the two state digits ("0646" g
 
 Separates the map's paths from the hidden full set of districts, using the group whose id ends with the range suffix. Without such a group, every path is the map.
 
-- `shapes` (Array): from readSvgPaths
+- `shapes` (Shape[]): from readSvgPaths
 - `rangeSuffix` (string): ending of the map group's id
-- **Returns** (Object): { map, hidden, rangeGroupId, hiddenGroupId }
+- **Returns** (SplitShapes): the two sets of paths
 
 ## Building the exported SVG
 
@@ -323,6 +673,7 @@ Converts a colour setting to CSS form.
 
 - `setting` (string): a colour (see parseColor)
 - **Returns** (string): such as "#7ea9d6"
+- **Throws** (Error): if the setting isn't a colour
 
 ### `fmt(v)`
 
@@ -335,14 +686,14 @@ Formats a number for the SVG, with at most two decimals.
 
 Builds the exported SVG's style block from the colours, widths and font settings.
 
-- `css` (Object): { defFill, defStroke, defWidth, selFill, selStroke, selWidth, defLabel, selLabel, fontSize, bold, fontFamily, shrink, leaderColor, leaderWidth }
+- `css` (CssSettings): the values to use
 - **Returns** (string): the CSS rules
 
 ### `buildClassedSvg(o)`
 
 Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole dots, styled only through classes. Its size is in points, the same as the map in Illustrator, with y running down.
 
-- `o` (Object): { box: map bounds in SVG units, scale: points per SVG unit, title, css: see buildCss, paths: [{ classes, geoid, name, rings }], labels: [{ classes, geoid, name, x, y, lines }], leaders: [{ classes, x1, y1, x2, y2 }], markers: [{ classes, geoid, name, x, y, r }], dots: [{ x, y, r }] }; positions are in SVG units, radii in points
+- `o` (ExportData): the drawing's contents
 - **Returns** (string): the SVG file's text
 
 ### `X(x)`
@@ -372,18 +723,18 @@ Builds the whole exported SVG: districts, leader lines, marker, labels and optio
 
 Gives the outlines to place a shape's label in once a district has been copied on top of it. The copied district counts as a hole. Used only when range_selected_as_dot is false.
 
-- `shape` (Object): the shape to label
-- `copied` (Object or null): the copied district's shape
-- `copiedPoint` (Object or null): a point inside the copied district
-- **Returns** (Array): rings
+- `shape` (Shape): the shape to label
+- `copied` (Shape or null): the copied district's shape
+- `copiedPoint` (Pole or null): a point inside the copied district
+- **Returns** (Rings): the outlines
 
 ### `findSelected(split, geoid)`
 
 Finds the selected district on the map or, failing that, in the hidden group together with the range that contains it.
 
-- `split` (Object): from splitShapes
+- `split` (SplitShapes): from splitShapes
 - `geoid` (string): the selected GEOID
-- **Returns** (Object or null): { shape, fromHidden, range, number } (range and number only for a hidden district), or null if it isn't in the file
+- **Returns** (SelectedInfo or null): the district, or null if it isn't in the file
 
 ### `label1From(value, re, trim)`
 
@@ -402,7 +753,7 @@ Tests whether a box lies wholly inside a shape.
 - `cy` (number): box centre y
 - `halfW` (number): half the box's width
 - `halfH` (number): half its height
-- `rings` (Array): the shape's outlines
+- `rings` (Rings): the shape's outlines
 - **Returns** (boolean): true if it fits
 
 ### `nearestOnRects(px, py, rects)`
@@ -411,31 +762,31 @@ Finds the point on any of the text's line boxes that is nearest to a point.
 
 - `px` (number): point x
 - `py` (number): point y
-- `rects` (Array): one { x0, y0, x1, y1 } per line of text
-- **Returns** (Array or null): [x, y], or null without boxes
+- `rects` (TextRect[]): one { x0, y0, x1, y1 } per line of text
+- **Returns** (Point or null): the point, or null without boxes
 
 ### `gapLeader(seg, g)`
 
 Shortens a leader at its text end to leave a small gap.
 
-- `seg` (Array): [x1, y1, x2, y2], text end first
+- `seg` (Segment): [x1, y1, x2, y2], text end first
 - `g` (number): the gap's length
-- **Returns** (Array): the shortened leader
+- **Returns** (Segment): the shortened leader
 
 ### `labelBoxes(items, spots)`
 
 Lists the final box of each placed label, at its chosen wrapping and size.
 
-- `items` (Array): the labels (see resolveLabels)
-- `spots` (Array): their positions, from resolveLabels
-- **Returns** (Array): [{ x, y, hw, hh }] in the same order
+- `items` (LabelItem[]): the labels (see resolveLabels)
+- `spots` (Placement[]): their positions, from resolveLabels
+- **Returns** (Box[]): the boxes, in the same order
 
 ### `segHitsLabels(seg, boxes, self)`
 
 Tests whether a line crosses any label box except one.
 
-- `seg` (Array): [x1, y1, x2, y2]
-- `boxes` (Array): from labelBoxes
+- `seg` (Segment): [x1, y1, x2, y2]
+- `boxes` (Box[]): from labelBoxes
 - `self` (number): index of the box to ignore
 - **Returns** (boolean): true if it crosses one
 
@@ -445,10 +796,10 @@ Chooses where on the text a leader starts: as near as possible to its end point,
 
 - `px` (number): the leader's end x
 - `py` (number): the leader's end y
-- `rects` (Array): one box per line of text
-- `boxes` (Array): every label's box
+- `rects` (TextRect[]): one box per line of text
+- `boxes` (Box[]): every label's box
 - `self` (number): index of this label's box
-- **Returns** (Array or null): [x, y], or null if every start crosses a label
+- **Returns** (Point or null): the point, or null if every start crosses a label
 
 ### `segEnterT(x1, y1, dx, dy, minX, minY, maxX, maxY)`
 
@@ -482,39 +833,39 @@ Tests whether a segment touches a rectangle (Liang-Barsky clipping).
 
 Makes the name that ties a path to its label and leader, such as "geoid-0646" or "range-28-39-41-47".
 
-- `shape` (Object): an SVG shape
+- `shape` (Shape): an SVG shape
 - **Returns** (string): the key
 
 ### `ringsArea(rings)`
 
 Adds up a shape's area, with holes subtracted.
 
-- `rings` (Array): the shape's outlines
+- `rings` (Rings): the shape's outlines
 - **Returns** (number): the area
 
 ### `splitPolygons(rings)`
 
 Splits a shape into separate polygons, each with its own holes.
 
-- `rings` (Array): the shape's outlines
-- **Returns** (Array): [{ rings, area }], largest first
+- `rings` (Rings): the shape's outlines
+- **Returns** (Object[]): the polygons as { rings, area }, largest first
 
 ### `labelPole(rings, precision)`
 
 Finds a shape's label point, using only its largest polygon when prefer_largest_polygon is on.
 
-- `rings` (Array): the shape's outlines
+- `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
-- **Returns** (Object): { x, y, distance }
+- **Returns** (Pole): the label point
 
 ### `shapePole(shape, rings, precision)`
 
 Finds a shape's label point once and remembers it, so an automated batch doesn't search again.
 
-- `shape` (Object): the shape that keeps the result
-- `rings` (Array): the outlines to use
+- `shape` (Shape): the shape that keeps the result
+- `rings` (Rings): the outlines to use
 - `precision` (number): see polylabel
-- **Returns** (Object): { x, y, distance }
+- **Returns** (Pole): the label point
 
 ### `insideRings(x, y, rings)`
 
@@ -522,14 +873,14 @@ Tests whether a point is inside a shape, allowing for holes.
 
 - `x` (number): point x
 - `y` (number): point y
-- `rings` (Array): the shape's outlines
+- `rings` (Rings): the shape's outlines
 - **Returns** (boolean): true if inside
 
 ### `ringContains(ring, x, y)`
 
 Tests whether a point is inside a single ring.
 
-- `ring` (Array): an array of [x, y] points
+- `ring` (Ring): an array of [x, y] points
 - `x` (number): point x
 - `y` (number): point y
 - **Returns** (boolean): true if inside
@@ -542,7 +893,7 @@ Tests whether a box crosses any edge of a shape. No code calls it at present.
 - `cy` (number): box centre y
 - `hw` (number): half the box's width
 - `hh` (number): half its height
-- `rings` (Array): the shape's outlines
+- `rings` (Rings): the shape's outlines
 - **Returns** (boolean): true if it does
 
 ## Placing the labels
@@ -551,25 +902,25 @@ Tests whether a box crosses any edge of a shape. No code calls it at present.
 
 Places every label so that none overlap. It runs several passes in different orders and keeps the one with the fewest labels off their district, then the fewest crossing leaders, then the least movement.
 
-- `items` (Array): [{ x, y: label point, w, h: label size, rings, area, fixed: selected label, callout: district shown as a dot, alts: other wrappings, alt: wrapping in use }]
-- `o` (Object): { gap, maxR, vertical, obstacles, shrink, minLeader, preferBlank, blankReach, passes }
-- **Returns** (Array): per label, { x, y, where, leader, scale, alt, crossing }
+- `items` (LabelItem[]): the labels to place
+- `o` (PlacementOptions): the options
+- **Returns** (Placement[]): one position per label, in the same order
 
 ### `shrinkSteps(max)`
 
 Lists the sizes a label may take, from full size down to the smallest allowed.
 
 - `max` (number): most a label may shrink (0.07 = 7%)
-- **Returns** (Array): scale factors, largest first
+- **Returns** (number[]): scale factors, largest first
 
 ### `resolveLabelsOnce(items, o, order)`
 
 Does one placement pass: places each label in the given order, then tries to remove leaders and unwrap labels.
 
-- `items` (Array): the labels (see resolveLabels)
-- `o` (Object): the options (see resolveLabels)
-- `order` (Array): label indexes in the order to place them
-- **Returns** (Array): one position per label (see resolveLabels)
+- `items` (LabelItem[]): the labels
+- `o` (PlacementOptions): the options
+- `order` (number[]): label indexes in the order to place them
+- **Returns** (Placement[]): one position per label
 
 ### `clear(cx, cy, hw, hh)`
 
@@ -585,7 +936,7 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a leader crosses any label placed so far.
 
-- `seg` (Array): [x1, y1, x2, y2]
+- `seg` (Segment): [x1, y1, x2, y2]
 - **Returns** (boolean): true if it does
 
 ### `leaderFor(cx, cy, hw, hh, px, py)`
@@ -598,18 +949,18 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `hh` (number): half its height
 - `px` (number): end x
 - `py` (number): end y
-- **Returns** (Array or null): [x1, y1, x2, y2], or null if the box covers the point
+- **Returns** (Segment or null): the leader, or null if the box covers the point
 
 ### `freePoints(it, bx0, by0, bx1, by1)`
 
 *Helper inside `resolveLabelsOnce`.* Lists points of a district where a leader may end, nearest its label point first.
 
-- `it` (Object): the label
+- `it` (LabelItem): the label
 - `bx0` (number): left of the district's bounds
 - `by0` (number): lower y of the bounds
 - `bx1` (number): right of the bounds
 - `by1` (number): upper y of the bounds
-- **Returns** (Array): up to 60 [x, y, squared distance]
+- **Returns** (Array.<number[]>): up to 60 points as [x, y, squared distance]
 
 ### `covered(px, py)`
 
@@ -627,25 +978,25 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `cy` (number): box centre y
 - `hw` (number): half its width
 - `hh` (number): half its height
-- `free` (Array): possible end points, from freePoints
-- **Returns** (Array or null): the leader, or null if there is none
+- `free` (Point[]): possible end points, from freePoints
+- **Returns** (Segment or null): the leader, or null if there is none
 
 ### `fallbackOutside(c, it, hw, hh, free)`
 
 *Helper inside `resolveLabelsOnce`.* Makes the last-resort position: a clear spot whose leader crosses another label.
 
-- `c` (Array): the spot [x, y]
-- `it` (Object): the label
+- `c` (Point): the spot [x, y]
+- `it` (LabelItem): the label
 - `hw` (number): half its width
 - `hh` (number): half its height
-- `free` (Array): possible end points
-- **Returns** (Object): a position marked crossing
+- `free` (Point[]): possible end points
+- **Returns** (Placement): a position marked as crossing
 
 ### `longEnough(sg, cx, cy, hw, hh)`
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a leader would be long enough to read as a line.
 
-- `sg` (Array): the leader
+- `sg` (Segment): the leader
 - `cx` (number): box centre x
 - `cy` (number): box centre y
 - `hw` (number): half its width
@@ -656,8 +1007,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a leader crosses any reserved spot. A spot that contains the leader's own end is ignored, because it can't be avoided.
 
-- `sg` (Array): the leader
-- `boxes` (Array): reserved spots { x, y, hw, hh }
+- `sg` (Segment): the leader
+- `boxes` (Box[]): reserved spots { x, y, hw, hh }
 - **Returns** (boolean): true if it does
 
 ### `clearOf(cx, cy, hw, hh, boxes)`
@@ -668,7 +1019,7 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `cy` (number): box centre y
 - `hw` (number): half its width
 - `hh` (number): half its height
-- `boxes` (Array): boxes { x, y, hw, hh }
+- `boxes` (Box[]): boxes { x, y, hw, hh }
 - **Returns** (boolean): true if clear
 
 ### `overMap(cx, cy, hw, hh)`
@@ -685,10 +1036,10 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Finds the best spot for one label: its own point, then inside its district, then partly inside, then outside with a leader. It also picks the largest size that works there.
 
-- `it` (Object): the label
+- `it` (LabelItem): the label
 - `hw0` (number): half its full width
 - `hh0` (number): half its full height
-- **Returns** (Object): { res: the position, hw, hh: half sizes used }
+- **Returns** (Object): { res: Placement, hw, hh }, where hw and hh are the half sizes used
 
 ### `chooseWraps()`
 
@@ -709,7 +1060,7 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a leader crosses any label except its own.
 
-- `seg` (Array): the leader
+- `seg` (Segment): the leader
 - `x` (number): index of its label
 - **Returns** (boolean): true if it does
 
@@ -721,37 +1072,37 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Takes labels and their leaders off the map while a repair is tried.
 
-- `idxs` (Array): indexes of the labels
+- `idxs` (number[]): indexes of the labels
 
 ### `put(idx, res)`
 
 *Helper inside `resolveLabelsOnce`.* Puts a label on the map at a position and records it.
 
 - `idx` (number): the label's index
-- `res` (Object): its position
+- `res` (Placement): its position
 
 ### `bbox(it)`
 
 *Helper inside `resolveLabelsOnce`.* Gets the bounds of a label's district, worked out once.
 
-- `it` (Object): the label
-- **Returns** (Array): [min x, min y, max x, max y]
+- `it` (LabelItem): the label
+- **Returns** (number[]): [min x, min y, max x, max y]
 
 ### `pathSpots(it)`
 
 *Helper inside `resolveLabelsOnce`.* Lists spots inside a label's district, nearest its point first, preferring sideways moves. Worked out once.
 
-- `it` (Object): the label
-- **Returns** (Array): up to 150 [x, y, weighted squared distance]
+- `it` (LabelItem): the label
+- **Returns** (Array.<number[]>): up to 150 spots as [x, y, weighted squared distance]
 
 ### `onPathRes(it, cx, cy)`
 
 *Helper inside `resolveLabelsOnce`.* Describes a spot on a label's own district: on its point, wholly inside, or partly inside.
 
-- `it` (Object): the label
+- `it` (LabelItem): the label
 - `cx` (number): spot x
 - `cy` (number): spot y
-- **Returns** (Object): a position without a leader
+- **Returns** (Placement): a position without a leader
 
 ### `clearOfLeaders(cx, cy, hw, hh)`
 
@@ -768,7 +1119,7 @@ Does one placement pass: places each label in the given order, then tries to rem
 *Helper inside `resolveLabelsOnce`.* Finds the nearest clear spot on a label's own district.
 
 - `idx` (number): the label's index
-- **Returns** (Object or null): a position, or null if there is none
+- **Returns** (Placement or null): a position, or null if there is none
 
 ### `tryRepair(x)`
 
@@ -784,7 +1135,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 Reads a colour setting: black, white, or a hex value with three or six digits. Throws an error for anything else.
 
 - `s` (string): the setting
-- **Returns** (Array): [red, green, blue], each 0 to 255
+- **Returns** (number[]): [red, green, blue], each 0 to 255
+- **Throws** (Error): if the setting isn't a colour
 
 ### `autoStrokeWidths(mapWidthPt)`
 
@@ -845,8 +1197,8 @@ Resolves a border width setting. Unlike sizeFrom, it accepts 0 (no border).
 
 Finds the SVG shape that a document path came from, by comparing bounds.
 
-- `gb` (Array): the path's bounds [left, top, right, bottom]
-- `shapeBounds` (Array): every shape's bounds in document points
+- `gb` (Bounds): the path's bounds [left, top, right, bottom]
+- `shapeBounds` (Bounds[]): every shape's bounds in document points
 - `tol` (number): largest difference allowed on any side
 - **Returns** (number): the shape's index, or -1
 
@@ -857,6 +1209,8 @@ Finds the SVG shape that a document path came from, by comparing bounds.
 Reports a problem that ends the run.
 
 - `msg` (string): the message
+- **Throws** (Object): { polylabelAbort, message } in an automated run, instead of showing an alert
+- **Illustrator:** [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert)
 
 ### `toAI(x, y)`
 
@@ -864,21 +1218,21 @@ Converts an SVG point to a point in the document.
 
 - `x` (number): x in SVG units
 - `y` (number): y in SVG units
-- **Returns** (Array): [x, y] in points
+- **Returns** (Point): the point, in points
 
 ### `isSelected(shape)`
 
 Tests whether a shape is the selected district.
 
-- `shape` (Object): an SVG shape
+- `shape` (Shape): an SVG shape
 - **Returns** (boolean): true if it is
 
 ### `ringsAfterCopy(shape)`
 
 Gives a shape's outlines as they are on the finished map, with a copied district cut out.
 
-- `shape` (Object): an SVG shape
-- **Returns** (Array): rings
+- `shape` (Shape): an SVG shape
+- **Returns** (Rings): the outlines
 
 ## PNG check, text and timing
 
@@ -888,6 +1242,7 @@ Checks that a file is a complete PNG and reads its size.
 
 - `f` (File): the file
 - **Returns** (Object): { ok, width, height }, or { ok: false, problem }
+- **Illustrator:** [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen)
 
 ### `u32(s, o)`
 
@@ -901,6 +1256,8 @@ Checks that a file is a complete PNG and reads its size.
 
 Makes Illustrator lay out pending text and redraw, and counts it for the timing summary.
 
+- **Illustrator:** [`app.redraw()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationredraw)
+
 ### `newLabelFrame(layer, text, size, color, font)`
 
 Creates a centred text label on a layer.
@@ -911,6 +1268,7 @@ Creates a centred text label on a layer.
 - `color` (RGBColor): text colour
 - `font` (TextFont or null): the font, or null for the default
 - **Returns** (TextFrame): the new label
+- **Illustrator:** [`TextFrameItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItems/#textframeitemsadd)
 
 ### `setFrameText(tf, text, size, color, font)`
 
@@ -921,20 +1279,21 @@ Sets a label's text, font, size, colour and centring.
 - `size` (number): font size in points
 - `color` (RGBColor): text colour
 - `font` (TextFont or null): the font, or null to leave it
+- **Illustrator:** [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`TextRange.paragraphAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangeparagraphattributes), [`Justification`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#justification)
 
 ### `sizeFits(sz, lrec)`
 
 Tests whether a label of a given size fits inside its shape at its label point.
 
-- `sz` (Object): { w, h } in SVG units
-- `lrec` (Object): the label's record, with pole and rings
+- `sz` (Size): { w, h } in SVG units
+- `lrec` (LabelRecord): the label's record, with pole and rings
 - **Returns** (boolean): true if it fits
 
 ### `sizeDiag(sz)`
 
 Length of a box's diagonal, used to pick the most compact wrapping.
 
-- `sz` (Object): { w, h }
+- `sz` (Size): { w, h }
 - **Returns** (number): the length
 
 ### `skipTime(t0)`
@@ -960,6 +1319,7 @@ Writes the summary's timing line.
 Finds the bold font for label 1, once per run: the bold style of the document's text font, then Myriad Pro Bold, then Arial Bold.
 
 - **Returns** (TextFont or null): the font, or null for the regular one
+- **Illustrator:** [`TextFrameItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItems/#textframeitemsadd), [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`app.textFonts, getByName()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFonts/#textfontsgetbyname)
 
 ## Working with the document's art
 
@@ -967,13 +1327,15 @@ Finds the bold font for label 1, once per run: the bold style of the document's 
 
 Lists every group and layer except the script's own.
 
-- **Returns** (Array): groups first, then layers
+- **Returns** (Array.<(GroupItem or Layer)>): groups first, then layers
+- **Illustrator:** [`Document.groupItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentgroupitems)
 
 ### `addLayers(layers)`
 
 *Helper inside `allContainers`.* Adds each layer and its sublayers to the list, skipping the script's own.
 
 - `layers` (Layers): the layers to go through
+- **Illustrator:** [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers)
 
 ### `normName(n)`
 
@@ -988,12 +1350,14 @@ Counts the map shapes in a group or layer.
 
 - `c` (GroupItem or Layer): the container
 - **Returns** (number): the count
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename)
 
 ### `walk(items)`
 
 *Helper inside `shapeCount`.* Counts the shapes among some items, looking inside groups.
 
 - `items` (PageItems): the items
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PathItem.closed, clipping, guides`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemclosed)
 
 ### `findGroup(name, count, not)`
 
@@ -1011,6 +1375,7 @@ Tests whether an item sits somewhere inside a container.
 - `item` (Object): a group, layer or path
 - `container` (Object): a group or layer
 - **Returns** (boolean): true if it does
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`PageItem.parent`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemparent)
 
 ### `setContainerHidden(c, hide)`
 
@@ -1018,12 +1383,14 @@ Hides or shows a group or layer.
 
 - `c` (GroupItem or Layer): the container
 - `hide` (boolean): true to hide it
+- **Illustrator:** [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible), [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden)
 
 ### `containerNames()`
 
 Lists up to 12 groups and layers, for the "could not find the map group" message.
 
 - **Returns** (string): one line each, with shape counts
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename)
 
 ### `findNamed(group, prefix, out)`
 
@@ -1031,7 +1398,8 @@ Collects the items in a group whose names start with some text.
 
 - `group` (GroupItem or Layer): where to look
 - `prefix` (string): the text
-- `out` (Array): receives the items
+- `out` (PageItem[]): receives the items
+- **Illustrator:** [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename)
 
 ### `indexIn(list, item)`
 
@@ -1047,27 +1415,30 @@ Converts a document point to an SVG point.
 
 - `x` (number): x in points
 - `y` (number): y in points
-- **Returns** (Array): [x, y] in SVG units
+- **Returns** (Point): the point, in SVG units
 
 ### `textLineRects(tf)`
 
 Measures the letters actually drawn, one box per line of text, using a temporary outlined copy.
 
 - `tf` (TextFrame): the label
-- **Returns** (Array or null): [{ x0, y0, x1, y1 }] in SVG units, or null if measuring failed
+- **Returns** (TextRect[] or null): one box per line, or null if measuring failed
+- **Illustrator:** [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`TextFrameItem.createOutline()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcreateoutline), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents)
 
 ### `walk(it)`
 
 *Helper inside `textLineRects`.* Collects the bounds of every outlined letter.
 
 - `it` (PageItem): a group or path
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PageItem.geometricBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemgeometricbounds)
 
 ### `itemRings(item)`
 
 Reads a document path's outline back as rings.
 
 - `item` (PathItem or CompoundPathItem): the path
-- **Returns** (Array): rings in SVG units
+- **Returns** (Rings): the outlines in SVG units
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`CompoundPathItem.pathItems`](https://ai-scripting.docsforadobe.dev/jsobjref/CompoundPathItem/#compoundpathitempathitems), [`PathItem.pathPoints`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitempathpoints), [`PathPoint.anchor`](https://ai-scripting.docsforadobe.dev/jsobjref/PathPoint/#pathpointanchor)
 
 ### `subtractFront(back, front)`
 
@@ -1076,6 +1447,7 @@ Cuts one path out of another with Pathfinder (Minus Front), keeping a hidden bac
 - `back` (PathItem or CompoundPathItem): the path to cut
 - `front` (PathItem or CompoundPathItem): the path to cut out
 - **Returns** (PathItem or CompoundPathItem or null): the result, or null if it failed
+- **Illustrator:** [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`PageItem.parent`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemparent), [`GroupItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/GroupItems/#groupitemsadd), [`PathItem.move()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemmove), [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection), [`PageItem.selected`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemselected), `app.executeMenuCommand()`, [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove)
 
 ### `rgb(setting)`
 
@@ -1083,47 +1455,53 @@ Makes an Illustrator colour from a colour setting.
 
 - `setting` (string): a colour (see parseColor)
 - **Returns** (RGBColor): the colour
+- **Throws** (Error): if the setting isn't a colour
+- **Illustrator:** [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred)
 
 ### `docBoundsOf(shape)`
 
 Gets an SVG shape's bounds in the document.
 
-- `shape` (Object): an SVG shape
-- **Returns** (Array): [left, top, right, bottom] in points
+- `shape` (Shape): an SVG shape
+- **Returns** (Bounds): the bounds
 
 ### `collectShapes(items, out)`
 
 Collects closed paths and compound paths, looking inside groups and layers.
 
-- `items` (Array): items or layers
-- `out` (Array): receives the paths
+- `items` (Array.<(PageItem or Layer)>): items or layers
+- `out` (Array.<(PathItem or CompoundPathItem)>): receives the paths
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`PathItem.closed, clipping, guides`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemclosed)
 
 ### `applyPathStyle(item, st)`
 
 Sets a path's fill, border colour and border width.
 
 - `item` (PathItem or CompoundPathItem): the path
-- `st` (Object): { fill, stroke, width }
+- `st` (PathStyle): { fill, stroke, width }
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`CompoundPathItem.pathItems`](https://ai-scripting.docsforadobe.dev/jsobjref/CompoundPathItem/#compoundpathitempathitems), [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor)
 
 ### `collectLayerItems(layers, out)`
 
 Collects the visible items on visible layers, except the script's own layers.
 
 - `layers` (Layers): the layers
-- `out` (Array): receives the items
+- `out` (PageItem[]): receives the items
+- **Illustrator:** [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`PathItem.closed, clipping, guides`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemclosed)
 
 ### `artBounds(items)`
 
 Gets the bounds around several document items.
 
-- `items` (Array): the items
-- **Returns** (Array): [left, top, right, bottom] in points
+- `items` (PageItem[]): the items
+- **Returns** (Bounds): the bounds
+- **Illustrator:** [`PageItem.geometricBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemgeometricbounds)
 
 ### `svgBounds(list)`
 
 Gets the bounds around several SVG shapes.
 
-- `list` (Array): the shapes
+- `list` (Shape[]): the shapes
 - **Returns** (Object): { minX, minY, maxX, maxY } in SVG units
 
 ## Restoring the original art
@@ -1133,10 +1511,13 @@ Gets the bounds around several SVG shapes.
 Restores the original art from the hidden snapshot or, on the first run, takes the snapshot.
 
 - **Returns** (boolean): true if it restored, false if it took the snapshot
+- **Illustrator:** [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`PageItem.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemlocked), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`Layers.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layers/#layersadd), [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement), [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection)
 
 ### `takeSnapshot()`
 
 Copies all the art to a hidden, locked layer, so later runs can restore it.
+
+- **Illustrator:** [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`Layers.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layers/#layersadd), [`zOrder()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemzorder), [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod), [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement), [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible)
 
 ### `eachArtLayer(fn)`
 
@@ -1150,6 +1531,7 @@ Calls a function for every layer and sublayer except the script's own.
 
 - `layers` (Layers): the layers
 - `prefix` (string): path of the parent layer, or ''
+- **Illustrator:** [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers)
 
 ### `withLayerOpen(layer, fn)`
 
@@ -1157,12 +1539,14 @@ Unlocks and shows a layer and its parents while a function runs, then puts them 
 
 - `layer` (Layer): the layer
 - `fn` (Function): what to run
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`PageItem.parent`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemparent), [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible)
 
 ### `removeScriptLayers(keep)`
 
 Deletes the layers that earlier runs added.
 
 - `keep` (Layer or null): a layer to leave alone (the snapshot)
+- **Illustrator:** [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible), [`Layer.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerremove)
 
 ### `inScriptLayer(item)`
 
@@ -1170,6 +1554,7 @@ Tests whether an item is on one of the script's own layers.
 
 - `item` (PageItem): the item
 - **Returns** (boolean): true if it is
+- **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`PageItem.parent`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemparent)
 
 ### `newLayer(name)`
 
@@ -1177,6 +1562,7 @@ Adds a named layer on top of the others.
 
 - `name` (string): the layer's name
 - **Returns** (Layer): the new layer
+- **Illustrator:** [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`Layers.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layers/#layersadd)
 
 ## The setup screen
 
@@ -1186,7 +1572,8 @@ Shows the setup screen and checks what was entered.
 
 - `svgPath` (string): SVG to start with, or ''
 - `fromSelection` (boolean): true if art was selected, which sets the map's position
-- **Returns** (Object or null): the chosen options, or null if cancelled
+- **Returns** (RunOptions or null): the chosen options, or null if cancelled
+- **Illustrator:** [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert), [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/)
 
 ### `attrRow(label, value)`
 
@@ -1195,6 +1582,7 @@ Shows the setup screen and checks what was entered.
 - `label` (string): the field's label
 - `value` (string): its starting value
 - **Returns** (EditText): the field
+- **Illustrator:** [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/)
 
 ### `nameAttr()`
 
@@ -1226,6 +1614,7 @@ Shows the setup screen and checks what was entered.
 
 - `path` (string): the SVG's path
 - `want` (string or null): GEOID to select if it is listed; otherwise the state's entry is selected
+- **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen)
 
 ### `currentGeoid()`
 
@@ -1237,6 +1626,8 @@ Shows the setup screen and checks what was entered.
 
 *Helper inside `showDialog`.* Lets the user choose the source SVG, then reloads the district list.
 
+- **Illustrator:** [`File.openDialog()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopendialog)
+
 ### `field.onChange()`
 
 *Helper inside `showDialog`.* Reloads the district list after the SVG or an attribute field changes.
@@ -1245,23 +1636,28 @@ Shows the setup screen and checks what was entered.
 
 *Helper inside `showDialog`.* Lets the user choose the output folder.
 
+- **Illustrator:** [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/)
+
 ### `outputPrefsFile()`
 
 *Helper inside `showDialog`.* Gets the small file that remembers the output folder.
 
 - **Returns** (File): the file, which may not exist yet
+- **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/)
 
 ### `rememberedOutput()`
 
 *Helper inside `showDialog`.* Gets the output folder to start with: the setting, or else the last one used.
 
 - **Returns** (string): the folder's path, or ''
+- **Illustrator:** [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen)
 
 ### `rememberOutput(path)`
 
 *Helper inside `showDialog`.* Remembers an output folder for next time.
 
 - `path` (string): the folder's path
+- **Illustrator:** [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen)
 
 ### `autoOr(text)`
 
@@ -1279,6 +1675,7 @@ Shows the setup screen and checks what was entered.
 - `value` (string): its starting value
 - `chars` (number): its width in characters
 - **Returns** (EditText): the field
+- **Illustrator:** [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/)
 
 ### `makeProgress(total)`
 
@@ -1286,13 +1683,17 @@ Shows a small progress window for a single run.
 
 - `total` (number): how many shapes there are
 - **Returns** (Object): { update, close }
+- **Illustrator:** [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show)
 
 ### `update(i)`
 
 *Helper inside `makeProgress`.* Moves the progress bar.
 
 - `i` (number): shapes done so far
+- **Illustrator:** [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show)
 
 ### `close()`
 
 *Helper inside `makeProgress`.* Closes the progress window.
+
+- **Illustrator:** [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show)
