@@ -139,7 +139,7 @@ var leader_line_width = 'auto';    // 'auto' = the border width of the label's o
 var css_font_family = '"Myriad Pro", Arial, sans-serif';
 
 // Path attributes to read: the starting values of the dialog's "Name Attribute",
-// "GEOID Attribute" and "STATEFP Attribute" fields. A run uses what the fields say.
+// "GEOID Attribute" and "State Attribute" fields. A run uses what the fields say.
 var label_attribute = 'fme:NAMELSAD';
 var geoid_attribute = 'fme:GEOID';
 var statefp_attribute = 'fme:STATEFP';
@@ -2792,7 +2792,7 @@ function matchShape(gb, shapeBounds, tol) {
         var browse = fr.add('button', undefined, 'Browse...');
         var attrField = attrRow('Name Attribute:', label_attribute);
         var geoidAttrField = attrRow('GEOID Attribute:', geoid_attribute);
-        var stateAttrField = attrRow('STATEFP Attribute:', statefp_attribute);
+        var stateAttrField = attrRow('State Attribute:', statefp_attribute);
         function attrRow(label, value) {
             var g = src.add('group');
             g.add('statictext', undefined, label).preferredSize.width = 110;

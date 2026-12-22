@@ -37,7 +37,7 @@ Each `<path>` needs these attributes:
 | `fme:GEOID` | Identifies the district, e.g. `0607` |
 | `fme:STATEFP` | The whole-state entry and its file names, e.g. `06` |
 
-If your SVG uses other names, enter them in the dialog's **Name Attribute**, **GEOID Attribute** and **STATEFP Attribute** fields. Their starting values are `label_attribute`, `geoid_attribute` and `statefp_attribute` at the top of the script. If no STATEFP is found, the first two digits of the GEOIDs are used.
+If your SVG uses other names, enter them in the dialog's **Name Attribute**, **GEOID Attribute** and **State Attribute** fields. Their starting values are `label_attribute`, `geoid_attribute` and `statefp_attribute` at the top of the script. If no STATEFP is found, the first two digits of the GEOIDs are used.
 
 Two layouts work:
 
