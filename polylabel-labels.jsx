@@ -10,14 +10,14 @@
 // from the file's geometry, and maps it onto the art in the open document.
 //
 // Each shape gets one label, centred on its pole (same font size for both kinds):
-//   Label 1, only for the selected district (fme:GEOID = selected_geoid):
+//   Label 1, only for the selected district (its GEOID attribute = selected_geoid):
 //            regex ([^\s]+)\s([^\s]+)$, zeros trimmed from group 2
 //            "Congressional District 07" -> "District 7"
 //            Best fit: if the one-line label leaves the shape, group 2 moves to a
 //            second line, centred under group 1 ("District" / "7").
 //   Label 2, every other shape: regex \d+$, leading zeros trimmed
 //            "...District 07" -> "7"
-//            A path with no fme:GEOID is a range of districts merged into one
+//            A path with no GEOID is a range of districts merged into one
 //            shape; it shows its whole value: "28-39, 41-47".
 // The map paths are also coloured: default and selected colours and stroke
 // widths are set in the SETTINGS block below.
@@ -55,7 +55,7 @@ var default_path_fill = '7ea9d6';
 var default_path_stroke_color = 'white';
 var default_path_stroke_width = 'auto';
 
-// The district whose fme:GEOID equals selected_geoid: label 1 ("District 23").
+// The district whose GEOID attribute equals selected_geoid: label 1 ("District 23").
 var selected_label_fill = '7c3645';
 var selected_path_fill = 'fbf9c4';
 var selected_path_stroke_color = 'white';
@@ -138,6 +138,8 @@ var leader_line_color = 'auto';   // 'auto' = the label's own text colour, or a 
 var leader_line_width = 'auto';    // 'auto' = the border width of the label's own path (selected or default), or a number in pt
 var css_font_family = '"Myriad Pro", Arial, sans-serif';
 
+// Path attributes to read. The first two are the starting values of the dialog's
+// "Name Attribute" and "GEOID Attribute" fields; a run uses what the fields say.
 var label_attribute = 'fme:NAMELSAD';
 var geoid_attribute = 'fme:GEOID';
 var statefp_attribute = 'fme:STATEFP';
@@ -1718,7 +1720,7 @@ function matchShape(gb, shapeBounds, tol) {
         var svgText = svgFile.read();
         svgFile.close();
         markTime('setup: read SVG');
-        allShapes = readSvgPaths(svgText, opts.attr, geoid_attribute);
+        allShapes = readSvgPaths(svgText, opts.attr, opts.geoidAttr);
         if (opts.cache) opts.cache.shapes = allShapes;
     }
     if (allShapes.length === 0) { say('No <path> elements found in the SVG.'); return; }
@@ -2255,7 +2257,7 @@ function matchShape(gb, shapeBounds, tol) {
     }
 
     var summary = ('Labelled ' + placed + ' of ' + shapes.length + ' shapes.' + restoreNote + exportNote +
-        (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + geoid_attribute + ' = "' + opts.geoid + '", so nothing got label 1.') +
+        (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + opts.geoidAttr + ' = "' + opts.geoid + '", so nothing got label 1.') +
         copyNote +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
@@ -2788,31 +2790,43 @@ function matchShape(gb, shapeBounds, tol) {
         var pathField = fr.add('edittext', undefined, svgPath);
         pathField.characters = 40;
         var browse = fr.add('button', undefined, 'Browse...');
-        var ar = src.add('group');
-        ar.add('statictext', undefined, 'Attribute:');
-        var attrField = ar.add('edittext', undefined, label_attribute);
-        attrField.characters = 20;
+        var attrField = attrRow('Name Attribute:', label_attribute);
+        var geoidAttrField = attrRow('GEOID Attribute:', geoid_attribute);
+        function attrRow(label, value) {
+            var g = src.add('group');
+            g.add('statictext', undefined, label).preferredSize.width = 110;
+            var e = g.add('edittext', undefined, value);
+            e.characters = 20;
+            return e;
+        }
+        // What the fields say; a blank field means the default attribute.
+        function nameAttr() { return attrField.text.replace(/^\s+|\s+$/g, '') || label_attribute; }
+        function geoidAttr() { return geoidAttrField.text.replace(/^\s+|\s+$/g, '') || geoid_attribute; }
         src.add('statictext', undefined, 'Map position taken from ' +
             (fromSelection ? 'the selected art.' : 'all visible art (nothing selected).'));
 
         var ps = w.add('panel', undefined, 'Selected district');
         ps.alignChildren = 'left';
         // A list of the SVG's GEOIDs, read from the file in the Source SVG field
-        // (and re-read when that changes). The first entry, the state's STATEFP,
+        // (and re-read when that or an attribute field changes). The first entry, the state's STATEFP,
         // means no district is selected. Starts on selected_geoid if it is listed.
         var gr = ps.add('group');
-        gr.add('statictext', undefined, 'Selected ' + geoid_attribute + ':');
+        var geoidCaption = gr.add('statictext', undefined, 'Selected ' + geoidAttr() + ':');
+        geoidCaption.preferredSize.width = 160;
         var geoidList = gr.add('dropdownlist', undefined, []);
         geoidList.preferredSize.width = 320;
-        var choices = [];
+        var choices = [], loadedFrom = '';
+        function sourceKey() { return [pathField.text, nameAttr(), geoidAttr()].join('\n'); }
         function loadChoices(path, want) {
             choices = [];
+            loadedFrom = sourceKey();
+            geoidCaption.text = 'Selected ' + geoidAttr() + ':';
             var f = new File(path);
             if (f.exists) {
                 f.encoding = 'UTF-8';
                 if (f.open('r')) {
                     var t = f.read(); f.close();
-                    choices = geoidChoices(t, attrField.text || label_attribute, geoid_attribute, statefp_attribute);
+                    choices = geoidChoices(t, nameAttr(), geoidAttr(), statefp_attribute);
                 }
             }
             geoidList.removeAll();
@@ -2831,7 +2845,9 @@ function matchShape(gb, shapeBounds, tol) {
             var f = File.openDialog('Select the source SVG', 'SVG files:*.svg');
             if (f) { var keep = currentGeoid(); pathField.text = f.fsName; loadChoices(f.fsName, keep); }
         };
-        pathField.onChange = function () { loadChoices(pathField.text, currentGeoid()); };
+        pathField.onChange = attrField.onChange = geoidAttrField.onChange = function () {
+            if (sourceKey() !== loadedFrom) loadChoices(pathField.text, currentGeoid());
+        };
         var styleBox = ps.add('checkbox', undefined, 'Colour the map paths (colours are set at the top of the script)');
         styleBox.value = true;
 
@@ -2890,6 +2906,14 @@ function matchShape(gb, shapeBounds, tol) {
             try { r1 = new RegExp(re1.text); r2 = new RegExp(re2.text); }
             catch (e) { alert('Invalid regex: ' + e.message); continue; }
             if (!new File(pathField.text).exists) { alert('Choose the SVG file the map came from.'); continue; }
+            // A field edited just before OK may not have refreshed the list yet.
+            if (sourceKey() !== loadedFrom) {
+                var kept = currentGeoid();
+                loadChoices(pathField.text, kept);
+                if (currentGeoid() !== kept) { alert('The list of districts has changed. Check the selected district, then click OK again.'); continue; }
+            }
+            if (choices.length < 2 && !confirm('No path in this SVG has the attribute "' + geoidAttr() +
+                '", so no district can be selected and every path is labelled as a range.\n\nContinue anyway?')) continue;
             var outPath = outField.text.replace(/^\s+|\s+$/g, '');
             if (outPath && !new Folder(outPath).exists) { alert('The output folder does not exist:\n' + outPath); continue; }
             if (autoBox.value && !outPath) { alert('Automate needs an output folder: choose one with Browse...'); continue; }
@@ -2903,7 +2927,8 @@ function matchShape(gb, shapeBounds, tol) {
                 outputFolder: outPath ? new Folder(outPath).fsName : '',
                 choices: list,
                 svgPath: pathField.text,
-                attr: attrField.text,
+                attr: nameAttr(),
+                geoidAttr: geoidAttr(),
                 // the STATEFP entry = no selected district
                 geoid: currentGeoid(),
                 // the state's FIPS code (06): the file name when no district is selected
