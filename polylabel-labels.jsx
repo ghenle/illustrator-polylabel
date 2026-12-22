@@ -89,8 +89,8 @@
  * @property {number} x - x
  * @property {number} y - y
  * @property {number} distance - distance to the nearest edge
- * @property {boolean} [replaced] - true if Selective used the pole of inaccessibility because
- *   the midpoint was outside the shape or too close to its edge
+ * @property {boolean} [replaced] - true if the midpoint was outside the shape or too close to
+ *   its edge, so Selective or Hybrid used another point
  */
 
 /**
@@ -300,7 +300,8 @@
  * @property {boolean} automate - true to run every entry
  * @property {string} outputFolder - output folder, or ''
  * @property {Choice[]} choices - the district list
- * @property {string} pointMethod - how label points are found: 'selective' or 'pole'
+ * @property {string} pointMethod - how label points are found: 'selective', 'hybrid' or
+ *   'pole'
  * @property {boolean} style - colour the map paths
  * @property {RegExp} re1 - label 1 regex
  * @property {RegExp} re2 - label 2 regex
@@ -387,13 +388,15 @@ var label_1_bold = true;                   // label 1 in bold
 var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the saved SVG, first choice first
 
 // ---- Where labels go ----
-// (setup screen) Where each label starts: 'selective' (the geographic midpoint, which is the
-// centre of the district's area, or the pole where the midpoint is outside the district or
-// too close to its edge) or 'pole' (pole of inaccessibility, the point farthest from the
-// district's edges).
+// (setup screen) Where each label starts:
+//   'selective'  the geographic midpoint (the centre of the district's area), or the pole
+//                where the midpoint is outside the district or too close to its edge
+//   'hybrid'     the same, but instead of going all the way to the pole, the nearest point
+//                to the midpoint with enough room, on the line between the two
+//   'pole'       pole of inaccessibility, the point farthest from the district's edges
 var label_point_method = 'selective';
-// Selective only: the least room a midpoint needs, as a share of the pole's distance to
-// the nearest edge. 0.5 = at least half. Higher values use the pole more often; 0 uses it
+// Selective and Hybrid: the least room a label point needs, as a share of the pole's distance to
+// the nearest edge. 0.5 = at least half. Higher values leave the midpoint more often; 0 leaves it
 // only when the midpoint is outside.
 var selective_min_clearance = 0.5;
 var prefer_largest_polygon = true;         // a district in several pieces is labelled on its largest piece
@@ -438,6 +441,7 @@ var automate = false;                      // (setup screen) make and save a map
 // The setup screen's choices for finding label points.
 var LABEL_POINT_METHODS = [
     { id: 'selective', text: 'Selective', hint: 'The geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
+    { id: 'hybrid', text: 'Hybrid', hint: 'The nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
     { id: 'pole', text: 'pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' }
 ];
 
@@ -1742,24 +1746,58 @@ function shapeMidpoint(rings) {
 }
 
 /**
+ * Finds the nearest point to a shape's midpoint that is inside the shape and far enough from
+ * its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough
+ * means at least selective_min_clearance times the pole's distance to the nearest edge.
+ *
+ * A point that is short of that distance by some amount can't have a suitable point nearer
+ * than that amount, so each step along the line can safely be that long. The pole itself is
+ * always suitable, so there is always an answer.
+ *
+ * @param {Pole} mid - the midpoint
+ * @param {Pole} pole - the pole of inaccessibility
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Pole} the point
+ */
+function pointTowardsPole(mid, pole, rings) {
+    if (prefer_largest_polygon) {
+        var polys = splitPolygons(rings);
+        if (polys.length > 1) rings = polys[0].rings;
+    }
+    var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
+    var need = selective_min_clearance * pole.distance, least = length / 1000;
+    var at = 0, distance = mid.distance;
+    while (at < length) {
+        at += Math.max(need - distance, least);
+        if (at >= length) break;
+        var x = mid.x + dx * at / length, y = mid.y + dy * at / length;
+        distance = pointToPolygonDist(x, y, rings);
+        if (distance > 0 && distance >= need) return { x: x, y: y, distance: distance };
+    }
+    return pole;
+}
+
+/**
  * Finds a shape's label point with the chosen method, using only its largest polygon when
  * prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole
  * of inaccessibility where the midpoint is outside the shape or too close to its edge (see
- * selective_min_clearance).
+ * selective_min_clearance). The hybrid method then uses the nearest suitable point to the
+ * midpoint on the line between the two instead (see pointTowardsPole).
  *
  * @param {Rings} rings - the shape's outlines
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole' or 'selective' (see LABEL_POINT_METHODS)
- * @returns {Pole} the label point, with replaced = true if the pole was used instead of the
- *   midpoint
+ * @param {string} [method='pole'] - 'pole', 'selective' or 'hybrid'
+ * @returns {Pole} the label point, with replaced = true if it isn't the midpoint because that was
+ *   unsuitable
  */
 function labelPole(rings, precision, method) {
-    if (method === 'selective') {
+    if (method === 'selective' || method === 'hybrid') {
         var mid = shapeMidpoint(rings), inside = !!mid && mid.distance > 0;
         var pole = labelPole(rings, precision);
         if (inside && mid.distance >= selective_min_clearance * pole.distance) return mid;
-        pole.replaced = true;
-        return pole;
+        var point = mid && method === 'hybrid' ? pointTowardsPole(mid, pole, rings) : pole;
+        point.replaced = true;
+        return point;
     }
     if (prefer_largest_polygon) {
         var polys = splitPolygons(rings);
@@ -1775,7 +1813,7 @@ function labelPole(rings, precision, method) {
  * @param {Shape} shape - the shape that keeps the result
  * @param {Rings} rings - the outlines to use
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole' or 'selective' (see LABEL_POINT_METHODS)
+ * @param {string} [method='pole'] - 'pole', 'selective' or 'hybrid'
  * @returns {Pole} the label point
  */
 function shapePole(shape, rings, precision, method) {
@@ -2876,7 +2914,7 @@ function matchShape(gb, shapeBounds, tol) {
     /**
      * Gets a label point method's name, for the summary.
      *
-     * @param {string} id - 'selective' or 'pole'
+     * @param {string} id - 'selective', 'hybrid' or 'pole'
      * @returns {string} its name in the setup screen
      */
     function pointMethodText(id) {
@@ -3347,7 +3385,8 @@ function matchShape(gb, shapeBounds, tol) {
         (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + opts.geoidAttr + ' = "' + opts.geoid + '", so nothing got label 1.') +
         copyNote +
         '\nLabel points: ' + pointMethodText(opts.pointMethod) + '.' +
-        (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so the pole of inaccessibility was used there.' : '') +
+        (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
+            (opts.pointMethod === 'hybrid' ? 'a point towards the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line,' : 'within its district') +
