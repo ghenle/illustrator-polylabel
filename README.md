@@ -1,0 +1,134 @@
+# illustrator-polylabel
+
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *pole of inaccessibility* (the point inside the shape farthest from its edges), using a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel), then moves labels only where they would collide.
+
+The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
+
+## Usage
+
+1. Open the Census SVG in Illustrator.
+2. Choose **File > Scripts > Other Script...** and pick `polylabel-labels.jsx`.
+3. Pick a district from the list. The first entry, the state's FIPS code, labels the whole state with no district selected.
+4. Click OK.
+
+To list the script under **File > Scripts**, copy it to Illustrator's `Presets\en_US\Scripts` folder and restart Illustrator. Copy it there again after each update.
+
+Each run first restores the original art, so you can run the script repeatedly on the same document.
+
+### Automate
+
+Tick **Automate** and choose an **Output folder** to process every entry in the list without prompts. The output folder receives:
+
+| File | Contents |
+|---|---|
+| `06.svg`, `06.png` | The whole state (named by `STATEFP`) |
+| `0611.svg`, `0611.png` | One district (named by `GEOID`) |
+| `<source>_polylabel-log.txt` | Total runtime and a summary of every map |
+
+Existing files with the same names are replaced.
+
+## SVG input
+
+Each `<path>` needs these attributes:
+
+| Attribute | Used for |
+|---|---|
+| `fme:NAMELSAD` | Label text, e.g. `Congressional District 07` |
+| `fme:GEOID` | Identifies the district, e.g. `0607` |
+| `fme:STATEFP` | The whole-state entry and its file names, e.g. `06` |
+
+Two layouts work:
+
+- **One group of paths:** every path is a district.
+- **Two groups:** the group whose id ends in `with_range` is the map. It may contain *range* paths: several districts merged into one shape, with no `GEOID` and a name such as `28-39, 41-47`. The other group holds every district, stays hidden, and supplies the shape of a selected district that lies inside a range.
+
+## Labeling criteria
+
+### Label text
+
+| Path | Label | Example |
+|---|---|---|
+| Selected district | Last two words of `NAMELSAD`, leading zeros trimmed, bold | `District 7` |
+| Any other district | Number only, leading zeros trimmed | `7` |
+| Range | The whole value, without the selected district's number if it is in the range | `28-39, 41-45, 47` |
+
+All labels start at the same font size, which scales with the width of the map.
+
+### Starting point
+
+- Every label starts centred on its shape's polylabel point.
+- For a shape made of several polygons, the point comes from the largest polygon by area, with its holes taken into account.
+
+### Rules that always apply
+
+- Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
+- A label whose centre is off its own district gets a leader line. The selected label of a district inside a range always gets one.
+- Labels do not cover the dot that marks a selected district inside a range, or any leader line, except in the last-resort case below (step 5).
+
+### Overall goal
+
+The script tries several placement orders and keeps the best result, judged in this order:
+
+1. Most labels on their own district, so the fewest leader lines
+2. Fewest leader lines crossing a label
+3. Least total movement
+
+The selected label is placed first, then labels from the smallest district to the largest. Labels that end up off their district are placed earlier in the next attempt. Afterwards, the script tries to bring any label with a leader back onto its district by shifting neighbours within theirs.
+
+### Where a label goes
+
+Each label takes the first of these that is available:
+
+1. Its starting point, if that is clear. It does not have to fit inside the district.
+2. The nearest clear spot where the whole label fits inside its district.
+3. The nearest clear spot where the label's centre is inside its district.
+4. The nearest clear spot outside, with a leader line that crosses no other label.
+5. The nearest clear spot outside, with a leader line that does cross a label. The run summary reports these.
+
+Sideways moves are preferred: vertical distance counts double.
+
+### Size and wrapping
+
+- A label may shrink by up to 7% to fit its district or keep clear of its neighbours.
+- One line is preferred. The selected label may wrap onto two lines (`District` / `7`), and a range label may wrap at its commas, when that keeps the label on its district or gives it a clean leader line.
+
+### Selected district
+
+- Its label stays on the starting point if it fits inside the district there, or if it covers no other label's starting point. Otherwise it moves.
+- Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
+- **Inside a range:** the district's path is not drawn. A dot marks its starting point, and a leader line joins the dot to the label. The label prefers a blank area, such as the ocean, over filled districts.
+
+### Leader lines
+
+- A leader runs from the edge of the text, after a small gap, to the district's starting point. If another label covers that point, it runs to an uncovered part of the district.
+- It matches the label's text colour and the border thickness of the district.
+- Spots that would make the leader too short to read as a line are skipped, unless no clean route exists.
+
+### Known limitation
+
+A label counts as on its district when its centre is inside it. A selected label can therefore hang over neighbouring districts without a leader line.
+
+## Settings
+
+Edit the `SETTINGS` block at the top of the script. The main ones are:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colours of unselected districts |
+| `selected_label_fill`, `selected_path_fill` | `7c3645`, `fbf9c4` | Colours of the selected district |
+| `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
+| `label_font_size` | `'auto'` | Font size in points, or scaled to the map |
+| `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
+| `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
+| `horizontal_preference` | `2` | How many times its length a vertical move counts |
+| `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
+| `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
+| `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |
+| `leader_text_gap` | `0.1` | Gap between text and leader, as a fraction of the font size |
+| `leader_min_length` | `0.5` | Shortest visible leader, as a fraction of the font size |
+| `png_width_px` | `2400` | Approximate PNG width in pixels |
+| `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
+
+## Credits
+
+The pole of inaccessibility algorithm is ported from [mapbox/polylabel](https://github.com/mapbox/polylabel), which is released under the ISC licence; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

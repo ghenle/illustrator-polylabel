@@ -1,0 +1,2999 @@
+﻿// polylabel-labels.jsx — Adobe Illustrator (ExtendScript, ES3)
+//
+// Labels each shape of a Census SVG at its "pole of inaccessibility" (the point
+// inside the shape farthest from its edges), using a port of Mapbox's polylabel
+// (https://github.com/mapbox/polylabel, ISC licence).
+//
+// Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
+// (e.g. "Congressional District 07"). Illustrator drops such attributes when it
+// opens an SVG, so this script reads the SVG file itself, finds each path's pole
+// from the file's geometry, and maps it onto the art in the open document.
+//
+// Each shape gets one label, centred on its pole (same font size for both kinds):
+//   Label 1, only for the selected district (fme:GEOID = selected_geoid):
+//            regex ([^\s]+)\s([^\s]+)$, zeros trimmed from group 2
+//            "Congressional District 07" -> "District 7"
+//            Best fit: if the one-line label leaves the shape, group 2 moves to a
+//            second line, centred under group 1 ("District" / "7").
+//   Label 2, every other shape: regex \d+$, leading zeros trimmed
+//            "...District 07" -> "7"
+//            A path with no fme:GEOID is a range of districts merged into one
+//            shape; it shows its whole value: "28-39, 41-47".
+// The map paths are also coloured: default and selected colours and stroke
+// widths are set in the SETTINGS block below.
+//
+// SVG layouts:
+//   One group of paths: every path is a district; no range shapes.
+//   Two groups (combined): the group whose id ends "with_range" is the map and may
+//   hold range shapes. The other group (every district) is hidden. If the selected
+//   GEOID is not on the map, its path is copied from the hidden group onto the map,
+//   visible and on top, and its number is dropped from the range label:
+//   "28-39, 41-47" with 0642 selected -> "28-39, 41, 43-47".
+//
+// Use:
+//   1. Open the SVG in Illustrator. Don't move or scale parts of the map
+//      independently (moving or scaling the whole map is fine).
+//   2. Either select nothing, or (if the document holds other art such as a
+//      legend or frame) select just the map shapes.
+//   3. File > Scripts > Other Script... and pick this file.
+
+#target illustrator
+
+// One labelling run. preset = null: interactive (dialog, alerts, Save dialog).
+// It returns { automate: opts } when the dialog's Automate box is ticked; the
+// driver at the end of the file then calls it once per list entry with those
+// options (automated: no dialog, no alerts, no Save dialog) and gets back a result.
+function polylabelRun(preset) {
+
+// ==== SETTINGS ====
+// Colours: a hex value ('7ea9d6') or 'black' / 'white'.
+// Stroke widths: a number in points, or 'auto' (sized to the map, see autoStrokeWidths).
+
+// Every district except the selected one: label 2 (the number).
+var default_label_fill = 'black';
+var default_path_fill = '7ea9d6';
+var default_path_stroke_color = 'white';
+var default_path_stroke_width = 'auto';
+
+// The district whose fme:GEOID equals selected_geoid: label 1 ("District 23").
+var selected_label_fill = '7c3645';
+var selected_path_fill = 'fbf9c4';
+var selected_path_stroke_color = 'white';
+var selected_path_stroke_width = 'auto';
+// The district is picked from a list in the dialog when the script starts: the
+// state's STATEFP first (= no selected district: every district gets label 2 and
+// the default colours, and nothing is copied out of a range), then every GEOID
+// in the SVG. This value only sets which entry the list starts on;
+// null = the STATEFP entry.
+var selected_geoid = '0646';
+
+// Combined SVGs have two groups of paths. The group whose id ends with this is the
+// map (it may hold range shapes, i.e. paths with no GEOID such as "28-39, 41-47").
+// The other group holds every district and stays hidden; when selected_geoid is
+// not on the map, its path is copied from there onto the map, on top, and the
+// range label that contained it drops that number.
+// An SVG with a single group of paths has no range shapes and is used as is.
+// When the selected district lies inside a range, its path is not drawn: a dot in
+// the selected label's colour marks its pole, and its label sits nearby with a
+// leader line from the dot's centre to the text (a small gap at the text end).
+// The range path stays whole; the district's number is dropped from its label.
+// false = copy the district's path onto the map and cut it out of the range.
+var range_selected_as_dot = true;
+var callout_prefer_blank = true;    // a callout label prefers a blank area (over no filled district) to a spot over the districts
+var middot_size = 0.68;            // the dot's diameter, as a multiple of the label font size (0.68 = about 98 pt on the CA map)
+var range_group_suffix = 'with_range';
+
+// Text: one size for both labels; label 1 in the bold style of the document's
+// text font (falls back to Myriad Pro Bold, then Arial Bold).
+// 'auto' scales with the map's width in the document: 1.25% of it (7.5 pt on a
+// 600 pt map, ~85 pt on a 6800 pt map). A number is a fixed size in points.
+var label_font_size = 'auto';
+var label_1_bold = true;
+
+// Classed SVG export: the script also saves <GEOID>.svg (<STATEFP>.svg for the whole state) next
+// to the source SVG. All its styling is in one <style> block (classes .district,
+// .district.range, .district.selected, .label, .label-1, .label-2), built from
+// the settings above, so it can be edited after rendering.
+var export_classed_svg = true;
+
+// PNG export: when the script finishes, a Save dialog opens suggesting
+// <selected_geoid>.png (e.g. 0104.png) in the source SVG's folder. Illustrator
+// renders the visible art (map + labels; the hidden group is left out).
+// png_scale 'auto' sizes the PNG to png_width_px pixels wide whatever the map's
+// size in the document; a number is a percentage (100 = 72 ppi; Illustrator
+// allows 10 to about 776).
+var export_png = true;
+var png_scale = 'auto';
+var png_width_px = 2400;
+var png_transparent = true;    // true = transparent background, false = white
+
+// Automate: label every entry of the dialog's list in turn (the whole state, then
+// each GEOID) and save each one's SVG and PNG to the output folder, with no Save
+// dialog. Both can also be set in the dialog. With an output folder set (and
+// Automate off), a single run saves there too. The last output folder chosen in
+// the dialog is remembered; a path here overrides it.
+var automate = false;
+var output_folder = '';
+
+// Range labels ("28-39, 41-45, 47") that don't fit their shape on one line wrap
+// at their commas into balanced lines, to avoid crowding.
+var wrap_range_labels = true;
+
+// Overlapping labels: a label that would overlap another label moves to the
+// nearest clear spot on its own path (wholly inside it, or with its centre on it).
+// The selected label is placed first; it stays on its pole if it fits inside its
+// path there, and otherwise moves too, so it doesn't cover its neighbours' labels.
+// A label moved off its path (centre outside it) ALWAYS gets a leader line from
+// its box to its path. Labels never overlap each other or a leader line.
+// Each path, its label(s) and its leader share a key, "geoid-0646" (or
+// "range-28-39-41-47"): the item name in Illustrator, a class in the CSS export.
+var prefer_largest_polygon = true;   // a shape in several pieces is labelled at the pole of its largest piece
+var shift_overlapping_labels = true;
+var label_gap = 0.15;              // clear space between labels, as a fraction of the font size
+var label_shrink_max = 0.07;       // max label shrink: a label may be set up to this much smaller (0.07 = 7%) to separate it or fit its path
+var horizontal_preference = 2;    // moving a label sideways is preferred: a vertical move counts this many times its length
+var leader_text_gap = 0.1;         // gap between the text and its leader line, as a fraction of the font size
+var leader_min_length = 0.5;       // shortest visible leader line, as a fraction of the font size
+var leader_line_color = 'auto';   // 'auto' = the label's own text colour, or a colour for all leaders
+var leader_line_width = 'auto';    // 'auto' = the border width of the label's own path (selected or default), or a number in pt
+var css_font_family = '"Myriad Pro", Arial, sans-serif';
+
+var label_attribute = 'fme:NAMELSAD';
+var geoid_attribute = 'fme:GEOID';
+var statefp_attribute = 'fme:STATEFP';
+// ==== END SETTINGS ====
+
+// ==== POLYLABEL CORE START ====
+// rings: array of rings, each ring an array of [x, y]. All rings are tested with
+// the even-odd rule, so holes and multi-part shapes (islands) both work.
+// Returns {x, y, distance}: distance is the radius of the largest empty circle.
+function polylabel(rings, precision) {
+    precision = precision || 1.0;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var r, i, p;
+    for (r = 0; r < rings.length; r++) {
+        for (i = 0; i < rings[r].length; i++) {
+            p = rings[r][i];
+            if (p[0] < minX) minX = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[0] > maxX) maxX = p[0];
+            if (p[1] > maxY) maxY = p[1];
+        }
+    }
+    var width = maxX - minX, height = maxY - minY;
+    if (!(width > 0) || !(height > 0)) return { x: minX, y: minY, distance: 0 };
+
+    var cellSize = Math.max(precision, Math.min(width, height));
+    var h = cellSize / 2;
+    var queue = new MaxHeap();
+    for (var x = minX; x < maxX; x += cellSize) {
+        for (var y = minY; y < maxY; y += cellSize) {
+            queue.push(makeCell(x + h, y + h, h, rings));
+        }
+    }
+
+    var best = centroidCell(rings);
+    var bboxCell = makeCell(minX + width / 2, minY + height / 2, 0, rings);
+    if (bboxCell.d > best.d) best = bboxCell;
+
+    while (queue.size() > 0) {
+        var cell = queue.pop();
+        if (cell.d > best.d) best = cell;
+        if (cell.max - best.d <= precision) continue;
+        h = cell.h / 2;
+        queue.push(makeCell(cell.x - h, cell.y - h, h, rings));
+        queue.push(makeCell(cell.x + h, cell.y - h, h, rings));
+        queue.push(makeCell(cell.x - h, cell.y + h, h, rings));
+        queue.push(makeCell(cell.x + h, cell.y + h, h, rings));
+    }
+    return { x: best.x, y: best.y, distance: best.d };
+}
+
+function makeCell(x, y, h, rings) {
+    var d = pointToPolygonDist(x, y, rings);
+    return { x: x, y: y, h: h, d: d, max: d + h * Math.SQRT2 };
+}
+
+// Signed distance from point to polygon outline (negative = outside).
+function pointToPolygonDist(x, y, rings) {
+    var inside = false, minDistSq = Infinity;
+    for (var k = 0; k < rings.length; k++) {
+        var ring = rings[k], len = ring.length;
+        for (var i = 0, j = len - 1; i < len; j = i++) {
+            var a = ring[i], b = ring[j];
+            if ((a[1] > y) !== (b[1] > y) &&
+                (x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])) inside = !inside;
+            var dsq = segDistSq(x, y, a, b);
+            if (dsq < minDistSq) minDistSq = dsq;
+        }
+    }
+    return minDistSq === 0 ? 0 : (inside ? 1 : -1) * Math.sqrt(minDistSq);
+}
+
+function segDistSq(px, py, a, b) {
+    var x = a[0], y = a[1], dx = b[0] - x, dy = b[1] - y;
+    if (dx !== 0 || dy !== 0) {
+        var t = ((px - x) * dx + (py - y) * dy) / (dx * dx + dy * dy);
+        if (t > 1) { x = b[0]; y = b[1]; }
+        else if (t > 0) { x += dx * t; y += dy * t; }
+    }
+    dx = px - x; dy = py - y;
+    return dx * dx + dy * dy;
+}
+
+// Area centroid of the largest ring: a good first guess.
+function centroidCell(rings) {
+    var ring = rings[0], bestArea = -1, k, i, j, a, b;
+    for (k = 0; k < rings.length; k++) {
+        var s = 0, rr = rings[k];
+        for (i = 0, j = rr.length - 1; i < rr.length; j = i++) s += rr[i][0] * rr[j][1] - rr[j][0] * rr[i][1];
+        if (Math.abs(s) > bestArea) { bestArea = Math.abs(s); ring = rr; }
+    }
+    var area = 0, x = 0, y = 0, f;
+    for (i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        a = ring[i]; b = ring[j];
+        f = a[0] * b[1] - b[0] * a[1];
+        x += (a[0] + b[0]) * f;
+        y += (a[1] + b[1]) * f;
+        area += f * 3;
+    }
+    if (area === 0) return makeCell(ring[0][0], ring[0][1], 0, rings);
+    return makeCell(x / area, y / area, 0, rings);
+}
+
+function MaxHeap() { this.data = []; }
+MaxHeap.prototype.size = function () { return this.data.length; };
+MaxHeap.prototype.push = function (item) {
+    var d = this.data, pos = d.length;
+    d.push(item);
+    while (pos > 0) {
+        var parent = (pos - 1) >> 1;
+        if (d[parent].max >= item.max) break;
+        d[pos] = d[parent];
+        pos = parent;
+    }
+    d[pos] = item;
+};
+MaxHeap.prototype.pop = function () {
+    var d = this.data, top = d[0], last = d.pop();
+    var n = d.length;
+    if (n > 0) {
+        var pos = 0, half = n >> 1;
+        while (pos < half) {
+            var l = 2 * pos + 1, rgt = l + 1, c = l;
+            if (rgt < n && d[rgt].max > d[l].max) c = rgt;
+            if (d[c].max <= last.max) break;
+            d[pos] = d[c];
+            pos = c;
+        }
+        d[pos] = last;
+    }
+    return top;
+};
+
+// ---- SVG reading ----
+
+// Returns [{attr: <value of attrName or null>, geoid: <value of idAttrName or null>,
+//           group: <id of the nearest enclosing <g> that has one, or ''>,
+//           rings: [[[x,y],...],...]}, ...]
+// with coordinates in SVG viewport space (every ancestor <g> transform applied).
+// The SVG is read with plain string scanning (indexOf, charCodeAt), not regular
+// expressions: Illustrator's script engine is very slow at running regular
+// expressions over long strings such as a path's "d" data.
+
+// Calls fn(closing, tag, attrs, selfClose) for every <g> and <path> tag, in order.
+function scanSvgTags(svgText, fn) {
+    var n = svgText.length, pos = 0;
+    while (true) {
+        var lt = svgText.indexOf('<', pos);
+        if (lt < 0) return;
+        var q = lt + 1, closing = false;
+        if (svgText.charCodeAt(q) === 47) { closing = true; q++; }   // '/'
+        var tag = null;
+        if (svgText.substr(q, 4) === 'path' && !isNameChar(svgText.charCodeAt(q + 4))) { tag = 'path'; q += 4; }
+        else if (svgText.charAt(q) === 'g' && !isNameChar(svgText.charCodeAt(q + 1))) { tag = 'g'; q += 1; }
+        if (!tag) { pos = lt + 1; continue; }
+        var gt = svgText.indexOf('>', q);
+        if (gt < 0) return;
+        var selfClose = svgText.charCodeAt(gt - 1) === 47;
+        fn(closing, tag, svgText.substring(q, selfClose ? gt - 1 : gt), selfClose);
+        pos = gt + 1;
+    }
+    function isNameChar(c) {   // letters, digits, '-', '_', ':', '.'
+        return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95 || c === 58 || c === 46;
+    }
+}
+
+function readSvgPaths(svgText, attrName, idAttrName) {
+    var out = [];
+    var stack = [{ m: [1, 0, 0, 1, 0, 0], id: '' }];
+    scanSvgTags(svgText, function (closing, tag, attrs, selfClose) {
+        var top = stack[stack.length - 1], ctm = top.m;
+        if (closing) {
+            if (tag === 'g' && stack.length > 1) stack.pop();
+            return;
+        }
+        var own = parseTransform(getAttr(attrs, 'transform'));
+        var full = own ? matMul(ctm, own) : ctm;
+        if (tag === 'g') {
+            if (!selfClose) stack.push({ m: full, id: getAttr(attrs, 'id') || top.id });
+            return;
+        }
+        var d = getAttr(attrs, 'd');
+        if (d === null) return;
+        var rings = parsePathD(d);
+        for (var r = 0; r < rings.length; r++) {
+            for (var i = 0; i < rings[r].length; i++) {
+                var p = rings[r][i];
+                rings[r][i] = [full[0] * p[0] + full[2] * p[1] + full[4],
+                               full[1] * p[0] + full[3] * p[1] + full[5]];
+            }
+        }
+        out.push({ attr: getAttr(attrs, attrName),
+                   geoid: idAttrName ? getAttr(attrs, idAttrName) : null,
+                   group: top.id,
+                   rings: rings });
+    });
+    return out;
+}
+
+// The choices for the dialog's "Selected district" list, from the SVG's paths:
+// first the STATEFP of the first path (= no district selected), then every
+// distinct GEOID in the file (both groups of a combined SVG, so districts inside
+// a range can be picked), in numeric order, each with its label attribute.
+//   -> [{value: null | '0611', statefp: '06' (first entry only), text: '...'}]
+function geoidChoices(svgText, attrName, idAttrName, stateAttrName) {
+    var first = null, seen = {}, list = [];
+    scanSvgTags(svgText, function (closing, tag, attrs) {
+        if (closing || tag !== 'path') return;
+        if (first === null) first = getAttr(attrs, stateAttrName);
+        var id = getAttr(attrs, idAttrName);
+        if (id === null || id === '' || seen['k' + id]) return;
+        seen['k' + id] = true;
+        list.push({ value: id, text: id + '  ' + (getAttr(attrs, attrName) || '') });
+    });
+    list.sort(function (a, b) {
+        var na = parseFloat(a.value), nb = parseFloat(b.value);
+        return (isNaN(na) || isNaN(nb) || na === nb) ? (a.value < b.value ? -1 : a.value > b.value ? 1 : 0) : na - nb;
+    });
+    // If no path has a STATEFP, use the GEOIDs' common two-digit state prefix.
+    if (!first && list.length) first = list[0].value.substr(0, 2);
+    list.unshift({ value: null, statefp: first || '', text: (first || '--') + '  Whole state (no district selected)' });
+    return list;
+}
+
+// The value of attribute `name` in a tag's attribute text, or null. The name must
+// start the text or follow whitespace; spaces around '=' are allowed.
+function getAttr(attrs, name) {
+    var from = 0, n = attrs.length;
+    while (true) {
+        var at = attrs.indexOf(name, from);
+        if (at < 0) return null;
+        from = at + 1;
+        if (at > 0 && !isSpace(attrs.charCodeAt(at - 1))) continue;
+        var q = at + name.length;
+        while (q < n && isSpace(attrs.charCodeAt(q))) q++;
+        if (attrs.charAt(q) !== '=') continue;
+        q++;
+        while (q < n && isSpace(attrs.charCodeAt(q))) q++;
+        var quote = attrs.charAt(q);
+        if (quote !== '"' && quote !== "'") continue;
+        var end = attrs.indexOf(quote, q + 1);
+        if (end < 0) return null;
+        var v = attrs.substring(q + 1, end);
+        if (v.indexOf('&') < 0) return v;
+        return v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+                .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    }
+    function isSpace(c) { return c === 32 || c === 9 || c === 10 || c === 13; }
+}
+// [a,b,c,d,e,f]: x' = a*x + c*y + e, y' = b*x + d*y + f
+function matMul(m1, m2) {
+    return [m1[0] * m2[0] + m1[2] * m2[1],
+            m1[1] * m2[0] + m1[3] * m2[1],
+            m1[0] * m2[2] + m1[2] * m2[3],
+            m1[1] * m2[2] + m1[3] * m2[3],
+            m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+            m1[1] * m2[4] + m1[3] * m2[5] + m1[5]];
+}
+
+function parseTransform(s) {
+    if (!s) return null;
+    var re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g, m, M = [1, 0, 0, 1, 0, 0];
+    while ((m = re.exec(s)) !== null) {
+        var n = m[2].replace(/^[\s,]+|[\s,]+$/g, '').split(/[\s,]+/);
+        for (var i = 0; i < n.length; i++) n[i] = parseFloat(n[i]);
+        var t;
+        if (m[1] === 'matrix') t = n;
+        else if (m[1] === 'translate') t = [1, 0, 0, 1, n[0], n.length > 1 ? n[1] : 0];
+        else if (m[1] === 'scale') t = [n[0], 0, 0, n.length > 1 ? n[1] : n[0], 0, 0];
+        else if (m[1] === 'rotate') {
+            var a = n[0] * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
+            t = [cs, sn, -sn, cs, 0, 0];
+            if (n.length > 2) t = matMul(matMul([1, 0, 0, 1, n[1], n[2]], t), [1, 0, 0, 1, -n[1], -n[2]]);
+        }
+        else if (m[1] === 'skewX') t = [1, 0, Math.tan(n[0] * Math.PI / 180), 1, 0, 0];
+        else t = [1, Math.tan(n[0] * Math.PI / 180), 0, 1, 0, 0];
+        M = matMul(M, t);
+    }
+    return M;
+}
+
+// Path data -> rings. Straight segments are exact; curves and arcs are reduced to
+// their end points (Census boundary files only use straight segments).
+function parsePathD(d) {
+    var tok = pathTokens(d);
+    var i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0, rings = [], ring = null;
+    var ARGS = { C: 6, S: 4, Q: 4, T: 2, A: 7 };
+    function isCmd(t) { return typeof t === 'string'; }
+    function num() { return tok[i++]; }
+    function lineTo(nx, ny) {
+        if (!ring) ring = [[sx, sy]];
+        x = nx; y = ny; ring.push([x, y]);
+    }
+    function closeRing() {
+        if (ring && ring.length >= 3) rings.push(ring);
+        ring = null;
+    }
+    while (i < tok.length) {
+        var start = i;
+        if (isCmd(tok[i])) cmd = tok[i++];
+        var rel = cmd === cmd.toLowerCase(), C = cmd.toUpperCase(), a, b;
+        if (C === 'Z') {
+            closeRing(); x = sx; y = sy;
+        } else if (i < tok.length && !isCmd(tok[i])) {
+            if (C === 'M') {
+                a = num(); b = num();
+                closeRing();
+                x = rel ? x + a : a; y = rel ? y + b : b;
+                sx = x; sy = y; ring = [[x, y]];
+                cmd = rel ? 'l' : 'L';
+            } else if (C === 'L') {
+                a = num(); b = num();
+                lineTo(rel ? x + a : a, rel ? y + b : b);
+            } else if (C === 'H') {
+                a = num(); lineTo(rel ? x + a : a, y);
+            } else if (C === 'V') {
+                a = num(); lineTo(x, rel ? y + a : a);
+            } else if (ARGS[C]) {
+                i += ARGS[C] - 2; a = num(); b = num();
+                lineTo(rel ? x + a : a, rel ? y + b : b);
+            }
+        }
+        if (i === start || isNaN(x) || isNaN(y)) i = start + 1; // never stall on bad data
+    }
+    closeRing();
+    return rings;
+}
+
+// Path data -> tokens: command letters as strings, numbers as numbers. Numbers
+// follow the SVG grammar: [+-] digits [. digits] [e [+-] digits], or [+-] . digits
+// ("1.5.5" is 1.5 then .5; "1-2" is 1 then -2).
+function pathTokens(d) {
+    var out = [], n = d.length, i = 0;
+    while (i < n) {
+        var c = d.charCodeAt(i);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+            var ch = d.charAt(i);
+            if ('MmLlHhVvZzCcSsQqTtAa'.indexOf(ch) >= 0 && ch !== 'e' && ch !== 'E') out.push(ch);
+            i++;
+            continue;
+        }
+        var s = i;
+        if (c === 43 || c === 45) { i++; c = d.charCodeAt(i); }          // sign
+        var intDigits = 0, fracDigits = 0;
+        while (c >= 48 && c <= 57) { i++; intDigits++; c = d.charCodeAt(i); }
+        if (c === 46) {                                                    // '.'
+            var dot = i; i++; c = d.charCodeAt(i);
+            while (c >= 48 && c <= 57) { i++; fracDigits++; c = d.charCodeAt(i); }
+            if (!intDigits && !fracDigits) { i = dot + 1; continue; }     // a lone '.'
+        }
+        if (!intDigits && !fracDigits) { i = s + 1; continue; }            // not a number
+        if (c === 101 || c === 69) {                                       // exponent
+            var e = i + 1, ce = d.charCodeAt(e);
+            if (ce === 43 || ce === 45) { e++; ce = d.charCodeAt(e); }
+            if (ce >= 48 && ce <= 57) {
+                while (ce >= 48 && ce <= 57) { e++; ce = d.charCodeAt(e); }
+                i = e;
+            }
+        }
+        out.push(parseFloat(d.substring(s, i)));
+    }
+    return out;
+}
+// ---- label text ----
+
+function trimZeros(s) {
+    s = s.replace(/^0+/, '');
+    return s === '' ? '0' : s;
+}
+
+// Label 2: the whole match, optionally without leading zeros.
+function labelFrom(value, re, trim) {
+    if (value === null) return null;
+    var m = re.exec(value);
+    if (!m) return null;
+    return trim ? trimZeros(m[0]) : m[0];
+}
+
+// Range shape (no GEOID): the whole value, trimmed, e.g. "28-39, 41-47".
+// With exclude (a district number in the range), that number is taken out:
+// "28-39, 41-47" without 42 -> "28-39, 41, 43-47".
+function rangeLabel(value, exclude) {
+    if (value === null) return null;
+    var s = value.replace(/^\s+|\s+$/g, '');
+    if (s === '') return null;
+    if (exclude === undefined || exclude === null) return s;
+    var nums = parseRange(s);
+    if (!nums) return s;
+    var kept = [], found = false;
+    for (var i = 0; i < nums.length; i++) {
+        if (nums[i] === exclude) found = true; else kept.push(nums[i]);
+    }
+    if (!found) return s;
+    return kept.length ? formatRange(kept) : null;
+}
+
+// "28-39, 41-47" -> [28, 29, ..., 39, 41, ..., 47], or null if it isn't a list of
+// numbers and ranges.
+function parseRange(s) {
+    var parts = String(s).split(','), nums = [], i, n;
+    for (i = 0; i < parts.length; i++) {
+        var p = parts[i].replace(/^\s+|\s+$/g, ''), m;
+        if ((m = /^(\d+)\s*-\s*(\d+)$/.exec(p))) {
+            var a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+            if (b < a || b - a > 1000) return null;
+            for (n = a; n <= b; n++) nums.push(n);
+        } else if (/^\d+$/.test(p)) {
+            nums.push(parseInt(p, 10));
+        } else {
+            return null;
+        }
+    }
+    nums.sort(function (x, y) { return x - y; });
+    var out = [];
+    for (i = 0; i < nums.length; i++) if (i === 0 || nums[i] !== nums[i - 1]) out.push(nums[i]);
+    return out.length ? out : null;
+}
+
+// Sorted numbers -> "28-39, 41, 43-47"
+function formatRange(nums) {
+    var out = [], start = nums[0], prev = nums[0];
+    for (var i = 1; i <= nums.length; i++) {
+        if (i < nums.length && nums[i] === prev + 1) { prev = nums[i]; continue; }
+        out.push(prev > start ? start + '-' + prev : String(start));
+        if (i < nums.length) { start = prev = nums[i]; }
+    }
+    return out.join(', ');
+}
+
+// A range label split at its commas into k lines of balanced length (the longest
+// line as short as possible). Commas stay at line ends:
+// "28-39, 41-45, 47", k = 2 -> ["28-39,", "41-45, 47"]. null if it has < k parts.
+function rangeLines(text, k) {
+    var parts = String(text).split(/\s*,\s*/), n = parts.length, i, j, m;
+    if (k <= 1) return [String(text)];
+    if (n < k) return null;
+    // length of a line holding parts[i..j-1], with ", " between and a trailing comma
+    function len(a, b) {
+        var t = 0;
+        for (var q = a; q < b; q++) t += parts[q].length + (q > a ? 2 : 0);
+        return t + (b < n ? 1 : 0);
+    }
+    var best = [], cut = [];
+    for (m = 0; m <= k; m++) { best.push([]); cut.push([]); }
+    best[0][0] = 0;
+    for (j = 1; j <= n; j++) best[0][j] = Infinity;
+    for (m = 1; m <= k; m++) {
+        for (j = 0; j <= n; j++) {
+            best[m][j] = Infinity;
+            for (i = m - 1; i < j; i++) {
+                var v = Math.max(best[m - 1][i], len(i, j));
+                if (v < best[m][j]) { best[m][j] = v; cut[m][j] = i; }
+            }
+        }
+    }
+    var lines = [], end = n;
+    for (m = k; m >= 1; m--) {
+        var start = cut[m][end];
+        lines.unshift(parts.slice(start, end).join(', ') + (end < n ? ',' : ''));
+        end = start;
+    }
+    return lines;
+}
+
+function rangeContains(value, n) {
+    var nums = value === null ? null : parseRange(value.replace(/^\s+|\s+$/g, ''));
+    if (!nums) return false;
+    for (var i = 0; i < nums.length; i++) if (nums[i] === n) return true;
+    return false;
+}
+
+// District number from a GEOID: state FIPS (2 digits) + district ("0646" -> 46).
+function districtNumber(geoid) {
+    if (!geoid || geoid.length < 3) return null;
+    var n = parseInt(geoid.substr(2), 10);
+    return isNaN(n) ? null : n;
+}
+
+// Splits the SVG's paths. A "combined" file has a group whose id ends with
+// rangeSuffix: that group is the map. Its other paths (the full set of districts,
+// hidden in Illustrator) only supply a selected district that sits inside a range.
+// Any other file: every path is the map.
+function splitShapes(shapes, rangeSuffix) {
+    var rangeId = null, i;
+    var re = new RegExp(rangeSuffix.replace(/([.*+?^${}()|\[\]\\])/g, '\\$1') + '$');
+    for (i = 0; i < shapes.length && rangeId === null; i++) if (re.test(shapes[i].group)) rangeId = shapes[i].group;
+    if (rangeId === null) return { map: shapes, hidden: [], rangeGroupId: null, hiddenGroupId: null };
+    var map = [], hidden = [], hiddenId = null;
+    for (i = 0; i < shapes.length; i++) {
+        if (shapes[i].group === rangeId) map.push(shapes[i]);
+        else { hidden.push(shapes[i]); if (hiddenId === null) hiddenId = shapes[i].group; }
+    }
+    return { map: map, hidden: hidden, rangeGroupId: rangeId, hiddenGroupId: hiddenId };
+}
+
+// ---- classed SVG export ----
+// Styling lives in one <style> block; elements only carry classes and data-*
+// attributes, so colours, borders and fonts can be edited after the fact:
+//   .district            every district path         (default fill / stroke)
+//   .district.range      a range of merged districts (cut around a copied district)
+//   .district.selected   the selected district
+//   .label               every label                 (font, size, centring)
+//   .label-1             the selected district's label ("District 23")
+//   .label-2             every other label ("7", "28-39, 41-47")
+//   .label-2.range-label a range's label (may be wrapped onto several lines)
+//   .pole                optional pole markers
+//   .leader              line from a shifted label to its path
+//   .leader-1 / .leader-2 its colour: label 1's or label 2's text colour
+//   .marker              dot marking a selected district that sits inside a range
+//   .geoid-0646 / .range-28-39-41-47
+//                        parent / child: a path, its label(s) and its leader line
+//                        share this class, e.g. .geoid-0646 { ... } styles all three
+
+function escapeXml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function hexColor(setting) {
+    var c = parseColor(setting), out = '#';
+    for (var i = 0; i < 3; i++) out += (c[i] < 16 ? '0' : '') + c[i].toString(16);
+    return out;
+}
+
+function fmt(v) { return String(Math.round(v * 100) / 100); }
+
+// css: {defFill, defStroke, defWidth, selFill, selStroke, selWidth,
+//       defLabel, selLabel, fontSize, bold, fontFamily}
+function buildCss(css) {
+    return [
+        '.district { fill: ' + css.defFill + '; stroke: ' + css.defStroke + '; stroke-width: ' + css.defWidth + '; stroke-linejoin: round; }',
+        '.district.range { fill-rule: evenodd; }',
+        '.district.selected { fill: ' + css.selFill + '; stroke: ' + css.selStroke + '; stroke-width: ' + css.selWidth + '; }',
+        '.label { font-family: ' + css.fontFamily + '; font-size: ' + css.fontSize + 'px; text-anchor: middle; dominant-baseline: central; }',
+        '.label-1 { fill: ' + css.selLabel + '; font-weight: ' + (css.bold ? 'bold' : 'normal') + '; }',
+        '.label-2 { fill: ' + css.defLabel + '; }',
+        // labels set slightly smaller to separate them or fit their path
+        (function () {
+            var st = shrinkSteps(css.shrink), r = [];
+            for (var q = 1; q < st.length; q++)
+                r.push('.size-' + Math.round(st[q] * 1000) + ' { font-size: ' + fmt(css.fontSize * st[q]) + 'px; }');
+            return r.join('\n    ');
+        })(),
+        '.pole { fill: #000000; }',
+        '.marker { fill: ' + css.selLabel + '; stroke: none; }',
+        '.leader { fill: none; stroke-linecap: round; }',
+        '.leader-1 { stroke: ' + (css.leaderColor || css.selLabel) + '; stroke-width: ' + (css.leaderWidth || css.selWidth) + '; }',
+        '.leader-2 { stroke: ' + (css.leaderColor || css.defLabel) + '; stroke-width: ' + (css.leaderWidth || css.defWidth) + '; }'
+    ].join('\n    ');
+}
+
+// o: {box: {minX, minY, maxX, maxY} in SVG units, scale: points per SVG unit,
+//     css: buildCss input, title,
+//     paths: [{classes, geoid, name, rings}],          rings in SVG units
+//     labels: [{classes, geoid, name, x, y, lines}],   x/y in SVG units
+//     dots: [{x, y, r}]}                               x/y SVG units, r in points
+// Output is in points (y down), the same size as the map in Illustrator.
+function buildClassedSvg(o) {
+    var s = o.scale, b = o.box, w = (b.maxX - b.minX) * s, h = (b.maxY - b.minY) * s, out = [], i, j, k;
+    function X(x) { return fmt((x - b.minX) * s); }
+    function Y(y) { return fmt((y - b.minY) * s); }
+    function dataAttrs(it) {
+        return (it.geoid ? ' data-geoid="' + escapeXml(it.geoid) + '"' : '') + (it.name ? ' data-name="' + escapeXml(it.name) + '"' : '');
+    }
+    out.push('<?xml version="1.0" encoding="UTF-8"?>');
+    // No fixed width/height: the viewBox sets the drawing's coordinates (points)
+    // and the SVG scales to its container, centred, without distortion.
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + fmt(w) + ' ' + fmt(h) + '" preserveAspectRatio="xMidYMid meet">');
+    if (o.title) out.push('  <title>' + escapeXml(o.title) + '</title>');
+    out.push('  <style>\n    ' + buildCss(o.css) + '\n  </style>');
+    out.push('  <g id="districts">');
+    for (i = 0; i < o.paths.length; i++) {
+        var p = o.paths[i], d = '';
+        for (j = 0; j < p.rings.length; j++) {
+            var ring = p.rings[j];
+            for (k = 0; k < ring.length; k++) d += (k ? 'L' : 'M') + X(ring[k][0]) + ',' + Y(ring[k][1]);
+            d += 'Z';
+        }
+        out.push('    <path class="' + p.classes + '"' + dataAttrs(p) + ' d="' + d + '"/>');
+    }
+    out.push('  </g>');
+    if (o.leaders && o.leaders.length) {
+        // Leader lines: from a shifted label's box to its path's pole, below the labels.
+        out.push('  <g id="leaders">');
+        for (i = 0; i < o.leaders.length; i++) {
+            var ld = o.leaders[i];
+            out.push('    <line class="' + ld.classes + '" x1="' + X(ld.x1) + '" y1="' + Y(ld.y1) + '" x2="' + X(ld.x2) + '" y2="' + Y(ld.y2) + '"/>');
+        }
+        out.push('  </g>');
+    }
+    if (o.markers && o.markers.length) {
+        // Dot marking a selected district that sits inside a range (its path isn't
+        // drawn); its leader runs from the dot's centre to the label.
+        out.push('  <g id="markers">');
+        for (i = 0; i < o.markers.length; i++) {
+            var mk = o.markers[i];
+            out.push('    <circle class="' + mk.classes + '"' + dataAttrs(mk) + ' cx="' + X(mk.x) + '" cy="' + Y(mk.y) + '" r="' + fmt(mk.r) + '"/>');
+        }
+        out.push('  </g>');
+    }
+    out.push('  <g id="labels">');
+    for (i = 0; i < o.labels.length; i++) {
+        var l = o.labels[i], x = X(l.x), y = Y(l.y);
+        if (l.lines.length === 1) {
+            out.push('    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">' + escapeXml(l.lines[0]) + '</text>');
+        } else {
+            // Lines centred on the pole, 1.2em apart.
+            var t = '    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">';
+            for (j = 0; j < l.lines.length; j++) {
+                var dy = j === 0 ? -(l.lines.length - 1) * 0.6 : 1.2;
+                t += '<tspan x="' + x + '" dy="' + fmt(dy) + 'em">' + escapeXml(l.lines[j]) + '</tspan>';
+            }
+            out.push(t + '</text>');
+        }
+    }
+    out.push('  </g>');
+    if (o.dots && o.dots.length) {
+        out.push('  <g id="poles">');
+        for (i = 0; i < o.dots.length; i++) out.push('    <circle class="pole" cx="' + X(o.dots[i].x) + '" cy="' + Y(o.dots[i].y) + '" r="' + fmt(o.dots[i].r) + '"/>');
+        out.push('  </g>');
+    }
+    out.push('</svg>');
+    return out.join('\n');
+}
+
+// The rings to place shape's label in, once the copied district is drawn on top:
+// if the copied district lies on this shape (its inside point is inside the shape),
+// its rings are added, and the even-odd rule turns them into a hole.
+function placementRings(shape, copied, copiedPoint) {
+    if (!copied || shape === copied || !copiedPoint) return shape.rings;
+    if (pointToPolygonDist(copiedPoint.x, copiedPoint.y, shape.rings) <= 0) return shape.rings;
+    return shape.rings.concat(copied.rings);
+}
+
+// The selected district's shape and where it came from.
+//   {shape, fromHidden: false}  it is on the map
+//   {shape, fromHidden: true, range: <range shape it falls in or null>}
+//   null                        not in the file
+function findSelected(split, geoid) {
+    var i;
+    for (i = 0; i < split.map.length; i++) if (split.map[i].geoid === geoid) return { shape: split.map[i], fromHidden: false };
+    for (i = 0; i < split.hidden.length; i++) {
+        if (split.hidden[i].geoid !== geoid) continue;
+        var n = districtNumber(geoid), range = null;
+        for (var j = 0; j < split.map.length && n !== null; j++) {
+            if (split.map[j].geoid === null && rangeContains(split.map[j].attr, n)) { range = split.map[j]; break; }
+        }
+        return { shape: split.hidden[i], fromHidden: true, range: range, number: n };
+    }
+    return null;
+}
+
+// Label 1: {first: group 1, second: group 2} ("District", "7"), group 2 optionally
+// without leading zeros. A regex with fewer than two groups gives {first: match}.
+function label1From(value, re, trim) {
+    if (value === null) return null;
+    var m = re.exec(value);
+    if (!m) return null;
+    if (m.length < 3 || !m[1] || !m[2]) return { first: m[0], second: '' };
+    return { first: m[1], second: trim ? trimZeros(m[2]) : m[2] };
+}
+
+// True when the axis-aligned rectangle centred on (cx, cy) lies wholly inside the
+// shape: its centre is inside and no edge of the shape crosses or enters it.
+function rectFits(cx, cy, halfW, halfH, rings) {
+    var dist = pointToPolygonDist(cx, cy, rings);
+    if (dist <= 0) return false;
+    if (dist * dist >= halfW * halfW + halfH * halfH) return true; // whole box inside the empty circle
+    var minX = cx - halfW, maxX = cx + halfW, minY = cy - halfH, maxY = cy + halfH;
+    for (var k = 0; k < rings.length; k++) {
+        var ring = rings[k];
+        for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+            if (segHitsRect(ring[j][0], ring[j][1], ring[i][0], ring[i][1], minX, minY, maxX, maxY)) return false;
+        }
+    }
+    return true;
+}
+
+// The point nearest (px, py) on the edges of the text's line boxes
+// ([{x0, y0, x1, y1}], one per line of text): where a leader line starts, so it
+// meets the text itself rather than the label's frame.
+function nearestOnRects(px, py, rects) {
+    var best = null, bestD = Infinity;
+    for (var k = 0; k < rects.length; k++) {
+        var r = rects[k];
+        var x = Math.max(r.x0, Math.min(px, r.x1)), y = Math.max(r.y0, Math.min(py, r.y1));
+        var d = (x - px) * (x - px) + (y - py) * (y - py);
+        if (d < bestD) { bestD = d; best = [x, y]; }
+    }
+    return best;
+}
+
+// Pull a leader's start back from the text by g (toward its end), leaving a small
+// gap between the text and the line. Lines too short for that keep a third.
+function gapLeader(seg, g) {
+    var dx = seg[2] - seg[0], dy = seg[3] - seg[1], len = Math.sqrt(dx * dx + dy * dy);
+    if (!len) return seg;
+    var t = Math.min(g, len * 2 / 3) / len;
+    return [seg[0] + dx * t, seg[1] + dy * t, seg[2], seg[3]];
+}
+
+// The final box of each placed label: its chosen version (spot.alt) and size
+// (spot.scale). [{x, y, hw, hh}] in the order of items.
+function labelBoxes(items, spots) {
+    var r = [];
+    for (var k = 0; k < items.length; k++) {
+        var it = items[k], s = spots[k], sc = s.scale || 1;
+        var v = (it.alts && s.alt !== undefined) ? it.alts[s.alt] : it;
+        r.push({ x: s.x, y: s.y, hw: v.w * sc / 2, hh: v.h * sc / 2 });
+    }
+    return r;
+}
+// Does the segment cross any of the boxes other than box `self`?
+function segHitsLabels(seg, boxes, self) {
+    for (var k = 0; k < boxes.length; k++) {
+        if (k === self) continue;
+        var b = boxes[k];
+        if (segHitsRect(seg[0], seg[1], seg[2], seg[3], b.x - b.hw, b.y - b.hh, b.x + b.hw, b.y + b.hh)) return true;
+    }
+    return false;
+}
+
+// Where a leader to (px, py) starts on the text: the nearest point on any line
+// of text (rects: [{x0, y0, x1, y1}]) whose segment to (px, py) crosses no other
+// label box. Also tries the corners and edge midpoints of each line. null if
+// every start would cross a label.
+function textLeaderStart(px, py, rects, boxes, self) {
+    var cands = [], k;
+    for (k = 0; k < rects.length; k++) {
+        var r = rects[k], mx = (r.x0 + r.x1) / 2, my = (r.y0 + r.y1) / 2;
+        cands.push(nearestOnRects(px, py, [r]),
+            [r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1],
+            [mx, r.y0], [mx, r.y1], [r.x0, my], [r.x1, my]);
+    }
+    var best = null, bestD = Infinity;
+    for (k = 0; k < cands.length; k++) {
+        var c = cands[k]; if (!c) continue;
+        var d = (c[0] - px) * (c[0] - px) + (c[1] - py) * (c[1] - py);
+        if (d >= bestD) continue;
+        // the line must not cut through the label's own other lines of text
+        var own = false;
+        for (var q = 0; q < rects.length && !own; q++) {
+            var t = segEnterT(px, py, c[0] - px, c[1] - py, rects[q].x0, rects[q].y0, rects[q].x1, rects[q].y1);
+            if (t !== null && t < 0.999) own = true;
+        }
+        if (own || segHitsLabels([c[0], c[1], px, py], boxes, self)) continue;
+        best = c; bestD = d;
+    }
+    return best;
+}
+
+// Where (0..1 along it) does the segment from (x1,y1) by (dx,dy) enter the
+// rectangle? null if it misses it.
+function segEnterT(x1, y1, dx, dy, minX, minY, maxX, maxY) {
+    var t0 = 0, t1 = 1;
+    var p = [-dx, dx, -dy, dy], q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
+    for (var k = 0; k < 4; k++) {
+        if (p[k] === 0) { if (q[k] < 0) return null; }
+        else {
+            var r = q[k] / p[k];
+            if (p[k] < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+            else { if (r < t0) return null; if (r < t1) t1 = r; }
+        }
+    }
+    return t0;
+}
+
+// Liang-Barsky: does segment (x1,y1)-(x2,y2) touch the rectangle?
+function segHitsRect(x1, y1, x2, y2, minX, minY, maxX, maxY) {
+    var dx = x2 - x1, dy = y2 - y1, t0 = 0, t1 = 1;
+    var p = [-dx, dx, -dy, dy], q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
+    for (var k = 0; k < 4; k++) {
+        if (p[k] === 0) {
+            if (q[k] < 0) return false;
+        } else {
+            var r = q[k] / p[k];
+            if (p[k] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+            else { if (r < t0) return false; if (r < t1) t1 = r; }
+        }
+    }
+    return true;
+}
+
+// ---- parent / child and label collisions ----
+
+// The key that ties a path to its label(s) and leader line: used as a class in
+// the CSS export and as the item name in Illustrator. "geoid-0646" for a
+// district, "range-28-39-41-47" for a range (from its original NAMELSAD).
+function parentKey(shape) {
+    if (shape.geoid !== null && shape.geoid !== undefined) return 'geoid-' + String(shape.geoid).replace(/[^A-Za-z0-9_-]/g, '_');
+    return 'range-' + String(shape.attr || '').replace(/[^0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+// Total area of a shape's rings (even-odd: holes subtract).
+function ringsArea(rings) {
+    var total = 0, outer = -1, outerArea = 0;
+    for (var k = 0; k < rings.length; k++) {
+        var r = rings[k], s = 0;
+        for (var i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
+        s = Math.abs(s) / 2;
+        // A ring inside another ring of the shape is a hole.
+        var hole = false;
+        for (var m = 0; m < rings.length && !hole; m++) if (m !== k && r.length && ringContains(rings[m], r[0][0], r[0][1])) hole = true;
+        total += hole ? -s : s;
+    }
+    return Math.abs(total);
+}
+
+// Split a shape's rings into polygons: each outer ring (inside an even number of
+// the shape's other rings) with its holes (rings directly inside it). Returns
+// [{rings: [outer, hole, ...], area}] largest first.
+function splitPolygons(rings) {
+    var n = rings.length, depth = [], area = [], k, m;
+    for (k = 0; k < n; k++) {
+        var r = rings[k], s = 0;
+        for (var i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
+        area.push(Math.abs(s) / 2);
+        var d = 0;
+        if (r.length) for (m = 0; m < n; m++) if (m !== k && ringContains(rings[m], r[0][0], r[0][1])) d++;
+        depth.push(d);
+    }
+    var polys = [], owner = [];
+    for (k = 0; k < n; k++) if (depth[k] % 2 === 0) { owner[k] = polys.length; polys.push({ rings: [rings[k]], area: area[k] }); }
+    for (k = 0; k < n; k++) {
+        if (depth[k] % 2 === 0 || !rings[k].length) continue;
+        // a hole belongs to the smallest outer ring that holds it
+        var best = -1;
+        for (m = 0; m < n; m++) if (depth[m] % 2 === 0 && ringContains(rings[m], rings[k][0][0], rings[k][0][1]) &&
+            (best < 0 || area[m] < area[best])) best = m;
+        if (best >= 0) { polys[owner[best]].rings.push(rings[k]); polys[owner[best]].area -= area[k]; }
+    }
+    polys.sort(function (a, b) { return b.area - a.area; });
+    return polys;
+}
+
+// A shape's label point: for a shape of several polygons (islands, a district in
+// pieces), the pole of its largest polygon, not of all the pieces together.
+function labelPole(rings, precision) {
+    if (prefer_largest_polygon) {
+        var polys = splitPolygons(rings);
+        if (polys.length > 1) return polylabel(polys[0].rings, precision);
+    }
+    return polylabel(rings, precision);
+}
+
+function ringContains(ring, x, y) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        var a = ring[i], b = ring[j];
+        if ((a[1] > y) !== (b[1] > y) && (x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])) inside = !inside;
+    }
+    return inside;
+}
+
+// Does the box (centre cx,cy, half sizes hw,hh) cross any edge of the rings?
+function rectTouchesRings(cx, cy, hw, hh, rings) {
+    var minX = cx - hw, maxX = cx + hw, minY = cy - hh, maxY = cy + hh;
+    for (var k = 0; k < rings.length; k++) {
+        var ring = rings[k];
+        for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+            var a = ring[j], b = ring[i];
+            if ((a[0] < minX && b[0] < minX) || (a[0] > maxX && b[0] > maxX) ||
+                (a[1] < minY && b[1] < minY) || (a[1] > maxY && b[1] > maxY)) continue;
+            if (segHitsRect(a[0], a[1], b[0], b[1], minX, minY, maxX, maxY)) return true;
+        }
+    }
+    return false;
+}
+
+// Place labels so no two overlap.
+//   items: [{x, y: the pole; w, h: label box size; rings: its parent path;
+//            area: parent area; fixed: true for the selected label (placed first)}]
+//   o:     {gap: clear space between labels, maxR: how far to search (map diagonal)}
+// Order: the selected label first, then labels of the smallest paths first (they
+// have the least room), so larger paths' labels are the ones that move.
+// Each label stays on its pole if that spot is clear. The selected label also has
+// to fit inside its path there, or cover no other label's pole spot; if it would,
+// it moves too. Otherwise a label moves to the nearest clear spot, searching
+// outward in rings:
+//   1. a spot where the whole label is inside its path, or else on the path
+//      (its centre inside it), as near as possible;
+//   2. only if the path has no such spot: the nearest clear spot outside, ALWAYS
+//      with a leader line from the label's box to its path.
+// Labels never overlap other labels or leader lines. Returns, per item,
+// {x, y, where: 'pole' | 'inside' | 'boundary' | 'outside' | 'unresolved', leader,
+// crossing: true if no leader route avoided every label} with
+// leader = [x1, y1, x2, y2] (box edge -> point of its path) or null.
+//
+// Goal: the most labels over their own path and the fewest leader lines (not the
+// fewest labels moved). Placement is greedy, so the order matters: a label placed
+// early keeps its spot and later ones work around it. So several orders are
+// tried. After each pass, every label that ended up off its path (with a leader)
+// is promoted to be placed earlier next time, where it can claim room on its own
+// path while its neighbours, which have room to spare, shift within theirs. The
+// best pass wins, scored by: fewest labels off their path, then fewest leaders
+// crossing a label, then the least total movement. o.passes caps the passes (8).
+function resolveLabels(items, o) {
+    var rank = [], i, best = null, bestScore = null, stale = 0, passes = o.passes || 8;
+    for (i = 0; i < items.length; i++) rank.push(0);
+    for (var pass = 0; pass < passes; pass++) {
+        var order = [];
+        for (i = 0; i < items.length; i++) order.push(i);
+        order.sort(function (a, b) {
+            var A = items[a], B = items[b];
+            if (!!A.fixed !== !!B.fixed) return A.fixed ? -1 : 1;
+            return (rank[b] - rank[a]) || ((A.area || 0) - (B.area || 0)) || (a - b);
+        });
+        var res = resolveLabelsOnce(items, o, order);
+        var off = 0, cross = 0, moved = 0;
+        for (i = 0; i < res.length; i++) {
+            if (res[i].where === 'outside' || res[i].where === 'unresolved') off++;
+            if (res[i].crossing) cross++;
+            moved += Math.sqrt(Math.pow(res[i].x - items[i].x, 2) + Math.pow(res[i].y - items[i].y, 2));
+        }
+        var score = [off, cross, moved];
+        if (!bestScore || score[0] < bestScore[0] || (score[0] === bestScore[0] &&
+            (score[1] < bestScore[1] || (score[1] === bestScore[1] && score[2] < bestScore[2] - 1e-9)))) {
+            best = res; bestScore = score; stale = 0;
+        } else if (++stale >= 2) break;
+        if (off === 0) break;
+        // Promote the labels that ended up off their path (most recent pass first).
+        var promoted = false;
+        for (i = 0; i < res.length; i++) {
+            if (!items[i].fixed && (res[i].where === 'outside' || res[i].where === 'unresolved')) {
+                rank[i] = pass + 1; promoted = true;
+            }
+        }
+        if (!promoted) break;
+    }
+    return best;
+}
+
+// The font-size steps a label may take: full size, then down to 1 - max
+// (max 0.05 = up to 5% smaller), e.g. [1, 0.975, 0.95].
+function shrinkSteps(max) {
+    max = Math.max(0, Math.min(0.5, max || 0));
+    return max > 0 ? [1, 1 - max / 2, 1 - max] : [1];
+}
+
+// One greedy placement pass in the given order (see resolveLabels).
+function resolveLabelsOnce(items, o, order) {
+    var gap = o.gap || 0, placed = [], leaders = [], out = [], i;
+    for (i = 0; i < items.length; i++) out.push(null);
+    // Fixed obstacles no label may cover (o.obstacles: [{x, y, hw, hh}]), e.g. the
+    // dot marking a selected district inside a range.
+    if (o.obstacles) for (i = 0; i < o.obstacles.length; i++) {
+        var ob = o.obstacles[i];
+        placed.push({ x: ob.x, y: ob.y, hw: ob.hw, hh: ob.hh, idx: -1, obstacle: true });
+    }
+
+    function clear(cx, cy, hw, hh) {
+        var k;
+        for (k = 0; k < placed.length; k++) {
+            var p = placed[k];
+            if (Math.abs(cx - p.x) < hw + p.hw + gap && Math.abs(cy - p.y) < hh + p.hh + gap) return false;
+        }
+        for (k = 0; k < leaders.length; k++) {
+            var l = leaders[k];
+            if (segHitsRect(l[0], l[1], l[2], l[3], cx - hw - gap / 2, cy - hh - gap / 2, cx + hw + gap / 2, cy + hh + gap / 2)) return false;
+        }
+        return true;
+    }
+    function leaderCrossesLabels(seg) {
+        for (var k = 0; k < placed.length; k++) {
+            var p = placed[k];
+            if (p.obstacle) continue;
+            if (segHitsRect(seg[0], seg[1], seg[2], seg[3], p.x - p.hw, p.y - p.hh, p.x + p.hw, p.y + p.hh)) return true;
+        }
+        return false;
+    }
+    // From the edge of the box at (cx, cy) to the pole; null if the box covers it.
+    function leaderFor(cx, cy, hw, hh, px, py) {
+        var dx = px - cx, dy = py - cy;
+        var s = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
+        if (s >= 1) return null;
+        return [cx + dx * s, cy + dy * s, px, py];
+    }
+    // Points of the parent path a leader may end on: the pole, and a grid of
+    // points inside the path that no label covers (when a label sits on the pole).
+    function freePoints(it, bx0, by0, bx1, by1) {
+        var pts = [], n = 30, k;
+        function covered(px, py) {
+            for (k = 0; k < placed.length; k++) {
+                var p = placed[k];
+                if (p.obstacle) continue;
+                if (Math.abs(px - p.x) <= p.hw + gap && Math.abs(py - p.y) <= p.hh + gap) return true;
+            }
+            return false;
+        }
+        if (!covered(it.x, it.y)) pts.push([it.x, it.y, 0]);
+        for (var gx = 0; gx <= n; gx++) for (var gy = 0; gy <= n; gy++) {
+            var px = bx0 + gx * (bx1 - bx0) / n, py = by0 + gy * (by1 - by0) / n;
+            if (covered(px, py) || pointToPolygonDist(px, py, it.rings) <= 0) continue;
+            pts.push([px, py, (px - it.x) * (px - it.x) + (py - it.y) * (py - it.y)]);
+        }
+        // Nothing inside is uncovered (a label sits on most of the path): points
+        // on its outline will do, so the line still touches its parent.
+        if (pts.length === 0) {
+            for (var r = 0; r < it.rings.length; r++) {
+                var ring = it.rings[r], every = Math.max(1, Math.floor(ring.length / 200));
+                for (var v = 0; v < ring.length; v += every) {
+                    var vx = ring[v][0], vy = ring[v][1];
+                    if (!covered(vx, vy)) pts.push([vx, vy, (vx - it.x) * (vx - it.x) + (vy - it.y) * (vy - it.y)]);
+                }
+            }
+        }
+        pts.sort(function (a, b) { return a[2] - b[2]; });
+        return pts.slice(0, 60);
+    }
+    // Shortest leader from the box at (cx, cy) to one of those points that crosses
+    // no label; null if there is none.
+    function cleanLeader(cx, cy, hw, hh, free) {
+        var best = null, bestLen = Infinity;
+        for (var f = 0; f < free.length; f++) {
+            var sg = leaderFor(cx, cy, hw, hh, free[f][0], free[f][1]);
+            if (!sg) return null;                   // the box already covers its path
+            var len = (sg[2] - sg[0]) * (sg[2] - sg[0]) + (sg[3] - sg[1]) * (sg[3] - sg[1]);
+            if (len < bestLen && !leaderCrossesLabels(sg)) { best = sg; bestLen = len; }
+        }
+        return best;
+    }
+    // Nearest clear spot when no leader can avoid every label: a leader is still
+    // drawn (a label off its path always has one), to the nearest free point of
+    // its path, or to the pole.
+    function fallbackOutside(c, it, hw, hh, free) {
+        var sg = null, f;
+        for (f = 0; f < free.length && !sg; f++) sg = leaderFor(c[0], c[1], hw, hh, free[f][0], free[f][1]);
+        if (!sg) sg = leaderFor(c[0], c[1], hw, hh, it.x, it.y);
+        return { x: c[0], y: c[1], where: 'outside', leader: sg, crossing: true };
+    }
+    // Extra obstacles while placing the selected label: the other labels' boxes
+    // at their poles, so the selected label doesn't push them off their paths.
+    var reserved = [];
+    // Is the leader's end far enough from the label's box (nearest point, where
+    // the drawn line will start) to show a readable line?
+    function longEnough(sg, cx, cy, hw, hh) {
+        if (!o.minLeader) return true;
+        var dx = Math.max(0, Math.abs(sg[2] - cx) - hw), dy = Math.max(0, Math.abs(sg[3] - cy) - hh);
+        return Math.sqrt(dx * dx + dy * dy) >= o.minLeader;
+    }
+    function segHitsBoxes(sg, boxes) {
+        for (var k = 0; k < boxes.length; k++) {
+            var p = boxes[k], g = gap / 2;
+            // a reserved spot that holds the leader's end (the callout dot) can't be avoided
+            if (Math.abs(sg[2] - p.x) <= p.hw + g && Math.abs(sg[3] - p.y) <= p.hh + g) continue;
+            if (segHitsRect(sg[0], sg[1], sg[2], sg[3], p.x - p.hw - g, p.y - p.hh - g, p.x + p.hw + g, p.y + p.hh + g)) return true;
+        }
+        return false;
+    }
+    function clearOf(cx, cy, hw, hh, boxes) {
+        for (var k = 0; k < boxes.length; k++) {
+            var p = boxes[k];
+            if (Math.abs(cx - p.x) < hw + p.hw + gap && Math.abs(cy - p.y) < hh + p.hh + gap) return false;
+        }
+        return true;
+    }
+
+    // Does a box cover any filled (drawn) district path? The drawn paths are the
+    // shapes of all labels except callouts (whose district shows only as a dot).
+    var mapShapes = null;
+    function overMap(cx, cy, hw, hh) {
+        if (!mapShapes) {
+            mapShapes = [];
+            for (var k = 0; k < items.length; k++) {
+                if (items[k].callout) continue;
+                var b = [Infinity, Infinity, -Infinity, -Infinity], rs = items[k].rings;
+                for (var r = 0; r < rs.length; r++) for (var q = 0; q < rs[r].length; q++) {
+                    var p = rs[r][q];
+                    if (p[0] < b[0]) b[0] = p[0]; if (p[0] > b[2]) b[2] = p[0];
+                    if (p[1] < b[1]) b[1] = p[1]; if (p[1] > b[3]) b[3] = p[1];
+                }
+                mapShapes.push({ rings: rs, b: b });
+            }
+        }
+        var x0 = cx - hw, y0 = cy - hh, x1 = cx + hw, y1 = cy + hh;
+        for (var m = 0; m < mapShapes.length; m++) {
+            var s = mapShapes[m];
+            if (s.b[2] < x0 || s.b[0] > x1 || s.b[3] < y0 || s.b[1] > y1) continue;
+            if (pointToPolygonDist(cx, cy, s.rings) > 0) return true;
+            for (var r2 = 0; r2 < s.rings.length; r2++) {
+                var ring = s.rings[r2];
+                for (var i2 = 0, j2 = ring.length - 1; i2 < ring.length; j2 = i2++)
+                    if (segHitsRect(ring[j2][0], ring[j2][1], ring[i2][0], ring[i2][1], x0, y0, x1, y1)) return true;
+            }
+        }
+        return false;
+    }
+    // Place one label at the given size (half width/height): returns {res, hw, hh}.
+    function placeOne(it, hw0, hh0) {
+            var hw = hw0, hh = hh0, res = null, steps = shrinkSteps(o.shrink), poleScale = null, minScale = steps[steps.length - 1];
+            if (!it.callout) {
+                var firstClear = null;
+                for (var si = 0; si < steps.length; si++) {
+                    var sw = hw0 * steps[si], sh = hh0 * steps[si];
+                    if (!clear(it.x, it.y, sw, sh)) continue;
+                    var fitsP = rectFits(it.x, it.y, sw, sh, it.rings);
+                    if (it.fixed && !fitsP && !clearOf(it.x, it.y, sw, sh, reserved)) continue;
+                    if (fitsP) { poleScale = steps[si]; break; }
+                    if (firstClear === null) firstClear = steps[si];
+                }
+                if (poleScale === null) poleScale = firstClear;
+            }
+            if (poleScale !== null) {
+                hw = hw0 * poleScale; hh = hh0 * poleScale;
+                res = { x: it.x, y: it.y, where: 'pole', leader: null, scale: poleScale };
+            } else {
+                // Search at the smallest size (more room), then grow back as far as
+                // the spot allows.
+                hw = hw0 * minScale; hh = hh0 * minScale;
+                // How far "on the path" can reach: the path's box plus the label's size.
+                var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, r, q;
+                for (r = 0; r < it.rings.length; r++) for (q = 0; q < it.rings[r].length; q++) {
+                    var pp = it.rings[r][q];
+                    if (pp[0] < bx0) bx0 = pp[0]; if (pp[0] > bx1) bx1 = pp[0];
+                    if (pp[1] < by0) by0 = pp[1]; if (pp[1] > by1) by1 = pp[1];
+                }
+                var reach = Math.max(Math.abs(bx0 - it.x), Math.abs(bx1 - it.x)) + hw;
+                reach = Math.sqrt(reach * reach + Math.pow(Math.max(Math.abs(by0 - it.y), Math.abs(by1 - it.y)) + hh, 2));
+                var step = Math.max(Math.min(hw, hh), (o.maxR || reach) / 2000);
+                var maxR = Math.max(o.maxR || 0, reach);
+                var outside = null, outsideClean = null, free = it.callout ? [[it.x, it.y, 0]] : null;
+                // A callout prefers a blank area: a spot whose label covers no filled
+                // district path. A spot over districts is used only when no blank spot
+                // turns up within o.blankReach times its distance.
+                var wantBlank = it.callout && o.preferBlank, outsideBlank = null, cleanRad = 0;
+                // Horizontal moves are preferred: the search rings are ellipses that
+                // reach only 1/vw as far up and down, so a move of d sideways ranks
+                // with a move of d/vw vertically; within a ring, sideways spots are
+                // tried first.
+                var vw = Math.max(1, o.vertical || 1);
+                for (var rad = step; rad <= maxR * vw && !res; rad += step) {
+                    var count = Math.max(8, Math.ceil(2 * Math.PI * rad / step)), inside = null, boundary = null;
+                    var angs = [];
+                    for (var a = 0; a < count; a++) angs.push(2 * Math.PI * a / count);
+                    angs.sort(function (p, q2) { return Math.abs(Math.sin(p)) - Math.abs(Math.sin(q2)) || p - q2; });
+                    for (a = 0; a < count; a++) {
+                        var ang = angs[a];
+                        var cx = it.x + rad * Math.cos(ang), cy = it.y + rad * Math.sin(ang) / vw;
+                        if (!clear(cx, cy, hw, hh)) continue;
+                        var dist = Math.sqrt((cx - it.x) * (cx - it.x) + (cy - it.y) * (cy - it.y));
+                        var fits = !it.callout && dist <= reach && cx + hw >= bx0 && cx - hw <= bx1 && cy + hh >= by0 && cy - hh <= by1 &&
+                            rectFits(cx, cy, hw, hh, it.rings);
+                        if (fits) { inside = [cx, cy]; break; }
+                        // Anything not wholly inside its path must also keep clear of
+                        // the other labels' pole spots when it is the selected label.
+                        if (it.fixed && !clearOf(cx, cy, hw, hh, reserved)) continue;
+                        // "On the path": the label's centre is inside its own path.
+                        // Off that, it is outside and gets a leader line.
+                        if (!it.callout && dist <= reach && pointToPolygonDist(cx, cy, it.rings) > 0) {
+                            if (!boundary) boundary = [cx, cy];
+                            continue;
+                        }
+                        if (!outside) outside = [cx, cy];
+                        if (!outsideClean || (wantBlank && !outsideBlank)) {
+                            // A spot outside is only "clean" if a leader can reach an
+                            // uncovered part of the path without crossing a label.
+                            if (!free) free = freePoints(it, bx0, by0, bx1, by1);
+                            var sg = cleanLeader(cx, cy, hw, hh, free);
+                            // The selected label (a callout too) may go further out so
+                            // that neither it nor its leader line pushes any other
+                            // label off its spot.
+                            if (sg && it.fixed && segHitsBoxes(sg, reserved)) sg = null;
+                        // A leader must be long enough to read as a line.
+                        if (sg && !longEnough(sg, cx, cy, hw, hh)) sg = null;
+                            if (sg) {
+                                var spot = { x: cx, y: cy, leader: sg };
+                                if (!outsideClean) { outsideClean = spot; cleanRad = rad; }
+                                if (wantBlank && !outsideBlank && !overMap(cx, cy, hw, hh)) { outsideBlank = spot; spot.blank = true; }
+                            }
+                        }
+                    }
+                    if (inside) res = { x: inside[0], y: inside[1], where: 'inside', leader: null };
+                    else if (boundary) res = { x: boundary[0], y: boundary[1], where: 'boundary', leader: null };
+                    else if (wantBlank && outsideBlank) res = { x: outsideBlank.x, y: outsideBlank.y, where: 'outside', leader: outsideBlank.leader, blank: true };
+                    else if (wantBlank && outsideClean && rad <= Math.max(cleanRad * (o.blankReach || 3), cleanRad + 16 * Math.max(hw, hh) * vw)) { /* keep looking for a blank area */ }
+                    else if ((it.callout || rad > reach * vw) && outsideClean) res = { x: outsideClean.x, y: outsideClean.y, where: 'outside', leader: outsideClean.leader };
+                    // No clean route near the path: settle for the nearest clear spot.
+                    else if (rad > (reach + 12 * Math.max(hw, hh)) * vw && outside) res = fallbackOutside(outside, it, hw, hh, free || freePoints(it, bx0, by0, bx1, by1));
+                }
+                if (!res && outsideBlank) res = { x: outsideBlank.x, y: outsideBlank.y, where: 'outside', leader: outsideBlank.leader, blank: true };
+                if (!res && outsideClean) res = { x: outsideClean.x, y: outsideClean.y, where: 'outside', leader: outsideClean.leader };
+                if (!res && outside) res = fallbackOutside(outside, it, hw, hh, free || freePoints(it, bx0, by0, bx1, by1));
+                if (!res && it.fixed && clear(it.x, it.y, hw, hh)) res = { x: it.x, y: it.y, where: 'pole', leader: null };
+                if (!res) res = { x: it.x, y: it.y, where: 'unresolved', leader: null };
+                res.scale = minScale;
+                if (res.where !== 'unresolved') {
+                    for (var gi = 0; gi < steps.length - 1; gi++) {
+                        var gw = hw0 * steps[gi], gh = hh0 * steps[gi];
+                        if (!clear(res.x, res.y, gw, gh)) continue;
+                        if (res.where === 'inside' && !rectFits(res.x, res.y, gw, gh, it.rings)) continue;
+                        if (res.blank && overMap(res.x, res.y, gw, gh)) continue;
+                        if (it.fixed && res.where !== 'inside' && !clearOf(res.x, res.y, gw, gh, reserved)) continue;
+                        if (res.leader) {
+                            var lg = leaderFor(res.x, res.y, gw, gh, res.leader[2], res.leader[3]);
+                            if (!lg || !longEnough(lg, res.x, res.y, gw, gh)) continue;
+                            res.leader = lg;
+                        }
+                        res.scale = steps[gi]; hw = gw; hh = gh;
+                        break;
+                    }
+                }
+            }
+        return { res: res, hw: hw, hh: hh };
+    }
+
+    for (var n = 0; n < order.length; n++) {
+        var it = items[order[n]];
+        reserved = [];
+        if (it.fixed) {
+            for (i = 0; i < items.length; i++) if (i !== order[n])
+                reserved.push({ x: items[i].x, y: items[i].y, hw: items[i].w / 2, hh: items[i].h / 2 });
+        }
+        // Stay on the pole if it is clear; the selected label also stays when it
+        // fits inside its path or covers no other label's pole spot.
+        // A callout label (it.callout: its district is shown only as a dot at the
+        // pole) never sits on the pole: it goes to the nearest clear spot, with a
+        // leader from the dot.
+        // Unwrapped labels are preferred: a label with several versions (it.alts,
+        // fewest lines first) takes the version with the fewest lines that stays
+        // on its district (a callout: that gets a clean leader). Only if none
+        // does, the fewest-line version with a clean leader.
+        var pick = null, vers = it.alts && it.alts.length > 1 ? it.alts : null;
+        if (vers) {
+            var fallback = null;
+            for (var va = 0; va < vers.length && !pick; va++) {
+                var tr = placeOne(it, vers[va].w / 2, vers[va].h / 2), wh = tr.res.where;
+                tr.res.alt = va;
+                if (wh === 'pole' || wh === 'inside' || wh === 'boundary' ||
+                    (it.callout && wh === 'outside' && !tr.res.crossing && (tr.res.blank || !(it.callout && o.preferBlank)))) pick = tr;
+                else if (!fallback && wh !== 'unresolved' && !tr.res.crossing) fallback = tr;
+            }
+            if (!pick) pick = fallback;
+            if (!pick) { pick = placeOne(it, it.w / 2, it.h / 2); pick.res.alt = it.alt || 0; }
+        } else {
+            pick = placeOne(it, it.w / 2, it.h / 2);
+        }
+        var res = pick.res;
+        placed.push({ x: res.x, y: res.y, hw: pick.hw, hh: pick.hh, idx: order[n] });
+        if (res.leader) { res.leader.idx = order[n]; leaders.push(res.leader); }
+        out[order[n]] = res;
+    }
+    repairLeaders();
+    chooseWraps();
+    return out;
+
+    // ---- Unwrapping: a label still on several lines (it.alts: the same text on
+    // 1, 2, ... lines, fewest first; res.alt or it.alt = the version in use) goes
+    // back to the version with the fewest lines that, at its spot and size, keeps
+    // it clear of every label and leader and keeps it as good: inside its path
+    // stays inside, a label that fit its path keeps fitting, the selected label
+    // keeps clear of the other labels' spots, and a leader stays clean.
+    function chooseWraps() {
+        for (var x = 0; x < items.length; x++) {
+            var it = items[x], res = out[x];
+            if (!it.alts || it.alts.length < 2 || res.where === 'unresolved') continue;
+            var sc = res.scale || 1, cur = res.alt !== undefined ? res.alt : (it.alt || 0), me = null, k;
+            if (cur === 0) continue;
+            for (k = 0; k < placed.length; k++) if (placed[k].idx === x) me = placed[k];
+            if (!me) continue;
+            var wasFit = rectFits(res.x, res.y, me.hw, me.hh, it.rings), best = -1, bestLeader = res.leader;
+            for (var a = 0; a < cur && best < 0; a++) {
+                var hw = it.alts[a].w * sc / 2, hh = it.alts[a].h * sc / 2;
+                if (!clearExcept(x, res.x, res.y, hw, hh)) continue;
+                var fitsA = rectFits(res.x, res.y, hw, hh, it.rings);
+                if ((res.where === 'inside' || wasFit) && !fitsA) continue;
+                if (it.fixed && !fitsA && !it.callout && res.where !== 'outside') {
+                    // the selected label must not cover the other labels' spots
+                    var others = [];
+                    for (k = 0; k < placed.length; k++) if (placed[k].idx !== x && !placed[k].obstacle) others.push(placed[k]);
+                    if (!clearOf(res.x, res.y, hw, hh, others)) continue;
+                }
+                var ld = res.leader;
+                if (ld) {
+                    ld = leaderFor(res.x, res.y, hw, hh, ld[2], ld[3]);
+                    if (!ld || leaderCrossesOthers(ld, x) || !longEnough(ld, res.x, res.y, hw, hh)) continue;
+                }
+                best = a; bestLeader = ld;
+            }
+            if (best < 0) continue;
+            res.alt = best;
+            me.hw = it.alts[best].w * sc / 2; me.hh = it.alts[best].h * sc / 2;
+            if (res.leader && bestLeader !== res.leader) {
+                for (k = 0; k < leaders.length; k++) if (leaders[k] === res.leader) { bestLeader.idx = x; leaders[k] = bestLeader; }
+                res.leader = bestLeader;
+            }
+        }
+    }
+    // Clear of every label and leader except label x's own.
+    function clearExcept(x, cx, cy, hw, hh) {
+        var k;
+        for (k = 0; k < placed.length; k++) {
+            var p = placed[k];
+            if (p.idx === x) continue;
+            if (Math.abs(cx - p.x) < hw + p.hw + gap && Math.abs(cy - p.y) < hh + p.hh + gap) return false;
+        }
+        for (k = 0; k < leaders.length; k++) {
+            var l = leaders[k];
+            if (l.idx === x) continue;
+            if (segHitsRect(l[0], l[1], l[2], l[3], cx - hw - gap / 2, cy - hh - gap / 2, cx + hw + gap / 2, cy + hh + gap / 2)) return false;
+        }
+        return true;
+    }
+    function leaderCrossesOthers(seg, x) {
+        for (var k = 0; k < placed.length; k++) {
+            var p = placed[k];
+            if (p.idx === x || p.obstacle) continue;
+            if (segHitsRect(seg[0], seg[1], seg[2], seg[3], p.x - p.hw, p.y - p.hh, p.x + p.hw, p.y + p.hh)) return true;
+        }
+        return false;
+    }
+    // Space between this box and the nearest other label (edge to edge), capped.
+    function spaceAround(x, cx, cy, hw, hh, cap) {
+        var m = cap;
+        for (var k = 0; k < placed.length; k++) {
+            var p = placed[k];
+            if (p.idx === x) continue;
+            var sx = Math.abs(cx - p.x) - hw - p.hw, sy = Math.abs(cy - p.y) - hh - p.hh;
+            var d = sx > 0 && sy > 0 ? Math.sqrt(sx * sx + sy * sy) : Math.max(sx, sy);
+            if (d < m) m = d;
+        }
+        return m;
+    }
+
+    // ---- Repair: bring labels with a leader back onto their own path. ----
+    // For each label off its path, try spots on its own path (centre inside it,
+    // nearest the pole first) that only overlap labels which are themselves on
+    // their paths. Those labels are lifted, this one is placed, and each lifted
+    // label must find another clear spot on ITS own path; if any can't, the
+    // change is undone. Each success removes one leader line and moves no other
+    // label off its path.
+    function repairLeaders() {
+        for (var round = 0; round < 3; round++) {
+            var improved = false;
+            for (var x = 0; x < items.length; x++) {
+                if (items[x].fixed || out[x].where !== 'outside') continue;
+                if (tryRepair(x)) improved = true;
+            }
+            if (!improved) break;
+        }
+    }
+    function lift(idxs) {
+        var keep = [], k, set = {};
+        for (k = 0; k < idxs.length; k++) set['i' + idxs[k]] = true;
+        for (k = 0; k < placed.length; k++) if (!set['i' + placed[k].idx]) keep.push(placed[k]);
+        placed = keep; keep = [];
+        for (k = 0; k < leaders.length; k++) if (!set['i' + leaders[k].idx]) keep.push(leaders[k]);
+        leaders = keep;
+    }
+    function put(idx, res) {
+        var it = items[idx];
+        placed.push({ x: res.x, y: res.y, hw: it.w / 2, hh: it.h / 2, idx: idx });
+        if (res.leader) { res.leader.idx = idx; leaders.push(res.leader); }
+        out[idx] = res;
+    }
+    function bbox(it) {
+        var b = [Infinity, Infinity, -Infinity, -Infinity];
+        for (var r = 0; r < it.rings.length; r++) for (var q = 0; q < it.rings[r].length; q++) {
+            var p = it.rings[r][q];
+            if (p[0] < b[0]) b[0] = p[0]; if (p[0] > b[2]) b[2] = p[0];
+            if (p[1] < b[1]) b[1] = p[1]; if (p[1] > b[3]) b[3] = p[1];
+        }
+        return b;
+    }
+    // Spots whose centre is inside the label's own path, nearest the pole first
+    // (sideways distance preferred, as in the main search).
+    function pathSpots(it) {
+        var b = bbox(it), hw = it.w / 2, hh = it.h / 2, vw = Math.max(1, o.vertical || 1);
+        var st = Math.max(Math.min(hw, hh) / 2, Math.max(b[2] - b[0], b[3] - b[1]) / 40), pts = [];
+        for (var cx = b[0]; cx <= b[2]; cx += st) for (var cy = b[1]; cy <= b[3]; cy += st) {
+            if (pointToPolygonDist(cx, cy, it.rings) <= 0) continue;
+            var dx = cx - it.x, dy = (cy - it.y) * vw;
+            pts.push([cx, cy, dx * dx + dy * dy]);
+        }
+        if (pointToPolygonDist(it.x, it.y, it.rings) > 0) pts.push([it.x, it.y, 0]);
+        pts.sort(function (a, c) { return a[2] - c[2]; });
+        return pts.slice(0, 150);
+    }
+    function onPathRes(it, cx, cy) {
+        var hw = it.w / 2, hh = it.h / 2;
+        var where = (cx === it.x && cy === it.y) ? 'pole' : (rectFits(cx, cy, hw, hh, it.rings) ? 'inside' : 'boundary');
+        return { x: cx, y: cy, where: where, leader: null };
+    }
+    function clearOfLeaders(cx, cy, hw, hh) {
+        for (var k = 0; k < leaders.length; k++) {
+            var l = leaders[k];
+            if (segHitsRect(l[0], l[1], l[2], l[3], cx - hw - gap / 2, cy - hh - gap / 2, cx + hw + gap / 2, cy + hh + gap / 2)) return false;
+        }
+        return true;
+    }
+    // The nearest clear spot on the label's own path, or null.
+    function clearPathSpot(idx) {
+        var it = items[idx], spots = pathSpots(it);
+        for (var s = 0; s < spots.length; s++)
+            if (clear(spots[s][0], spots[s][1], it.w / 2, it.h / 2)) return onPathRes(it, spots[s][0], spots[s][1]);
+        return null;
+    }
+    function tryRepair(x) {
+        var it = items[x], hw = it.w / 2, hh = it.h / 2, spots = pathSpots(it);
+        for (var s = 0; s < spots.length; s++) {
+            var cx = spots[s][0], cy = spots[s][1], blockers = [], ok = true, k;
+            for (k = 0; k < placed.length && ok; k++) {
+                var p = placed[k];
+                if (p.idx === x) continue;
+                if (Math.abs(cx - p.x) < hw + p.hw + gap && Math.abs(cy - p.y) < hh + p.hh + gap) {
+                    if (p.obstacle) { ok = false; break; }
+                    var w = out[p.idx].where;
+                    if (items[p.idx].fixed || w === 'outside' || w === 'unresolved' || blockers.length >= 3) ok = false;
+                    else blockers.push(p.idx);
+                }
+            }
+            if (!ok) continue;
+            // Snapshot, then lift this label and its blockers.
+            var savePlaced = placed.slice(0), saveLeaders = leaders.slice(0), saveOut = {};
+            saveOut['i' + x] = out[x];
+            for (k = 0; k < blockers.length; k++) saveOut['i' + blockers[k]] = out[blockers[k]];
+            lift([x].concat(blockers));
+            if (!clearOfLeaders(cx, cy, hw, hh)) { placed = savePlaced; leaders = saveLeaders; continue; }
+            put(x, onPathRes(it, cx, cy));
+            var all = true;
+            for (k = 0; k < blockers.length && all; k++) {
+                var r2 = clearPathSpot(blockers[k]);
+                if (r2) put(blockers[k], r2); else all = false;
+            }
+            if (all) return true;
+            placed = savePlaced; leaders = saveLeaders;
+            out[x] = saveOut['i' + x];
+            for (k = 0; k < blockers.length; k++) out[blockers[k]] = saveOut['i' + blockers[k]];
+        }
+        return false;
+    }
+}
+
+// ---- styles ----
+
+// 'black' | 'white' | '7ea9d6' | '#7ea9d6' | 'abc' -> [r, g, b]
+function parseColor(s) {
+    var named = { black: '000000', white: 'ffffff' };
+    var v = String(s).replace(/^\s+|\s+$/g, '').toLowerCase();
+    if (named[v]) v = named[v];
+    v = v.replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/.test(v)) v = v.charAt(0) + v.charAt(0) + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2);
+    if (!/^[0-9a-f]{6}$/.test(v)) throw new Error('Not a colour: ' + s);
+    return [parseInt(v.substr(0, 2), 16), parseInt(v.substr(2, 2), 16), parseInt(v.substr(4, 2), 16)];
+}
+
+// 'auto' stroke widths, from the map's width in points: thin enough not to swallow
+// small districts, thick enough to read. A 600 pt map gets 0.4 pt borders, with the
+// selected district at twice that so its outline stands out.
+function autoStrokeWidths(mapWidthPt) {
+    function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+    function round(v) { return Math.round(v * 20) / 20; } // nearest 0.05 pt
+    // No upper limit: borders keep the same weight relative to the map, however
+    // large Illustrator made it on import.
+    var def = round(Math.max(0.45, mapWidthPt / 1200));
+    return { def: def, sel: round(def * 2) };
+}
+
+// 'auto' sizes that grow with the map, so labels read the same whatever size
+// Illustrator gave the map when it opened the SVG (FME SVGs often open several
+// thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
+// 1.5 pt dot and 0.25 pt polylabel precision. The PNG gets png_width_px pixels.
+function autoLabelSizes(mapWidthPt, pngWidthPx) {
+    var k = mapWidthPt / 600;
+    function r(v, step) { return Math.max(step, Math.round(v / step) * step); }
+    return {
+        font: r(12.75 * k, 0.5),
+        dot: r(1.5 * k, 0.1),
+        precision: Math.max(0.01, 0.25 * k),
+        pngScale: Math.max(10, Math.min(776, Math.round(pngWidthPx / mapWidthPt * 100)))
+    };
+}
+
+// A size setting: 'auto' (or blank) -> the auto value, else the number given.
+function sizeFrom(setting, auto) {
+    if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
+    var v = parseFloat(setting);
+    return isNaN(v) || v <= 0 ? auto : v;
+}
+
+function strokeWidthFrom(setting, auto) {
+    if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
+    var n = parseFloat(setting);
+    return isNaN(n) ? auto : n;
+}
+
+// Index of the SVG shape whose bounds (in document points, [L, T, R, B]) best match
+// gb, or -1 if none is within tol on every side.
+function matchShape(gb, shapeBounds, tol) {
+    var best = -1, bestErr = Infinity;
+    for (var i = 0; i < shapeBounds.length; i++) {
+        var b = shapeBounds[i], worst = 0;
+        for (var k = 0; k < 4; k++) worst = Math.max(worst, Math.abs(b[k] - gb[k]));
+        if (worst <= tol && worst < bestErr) { bestErr = worst; best = i; }
+    }
+    return best;
+}
+// ==== POLYLABEL CORE END ====
+
+    if (app.documents.length === 0) { alert('Open the SVG in Illustrator first.'); return; }
+    // Timing for the summary (see markTime); set first, as the helpers use them.
+    var runStart = new Date().getTime(), timeMarks = [], timeLast = runStart, redrawCount = 0, dialogSeconds = 0;
+    var doc = app.activeDocument;
+    var auto = !!(preset && preset.automated);
+    // A problem that ends the run: an alert, or (automated) an error for the driver.
+    function say(msg) {
+        if (auto) throw { polylabelAbort: true, message: msg };
+        alert(msg);
+    }
+    var LAYER_PREFIX = 'Polylabel';
+    var COPY_PREFIX = 'Polylabel selected ';   // name of a district copied out of a range
+    var RANGE_CUT_PREFIX = 'Polylabel range cut ';         // range path minus that district
+    var RANGE_BACKUP_PREFIX = 'Polylabel range original '; // hidden untouched range path
+    var SNAPSHOT_LAYER = LAYER_PREFIX + ' original art (do not edit)';
+
+    // Before anything else: put the document back the way the SVG opened (the
+    // first run keeps a hidden copy of it), so every run starts from the same state.
+    var restoreNote = '';
+    var restored = false;
+    try { restored = restoreOrSnapshot(); }
+    catch (eSnap) {
+        if (auto) say('Could not restore the original art (' + eSnap.message + ').');
+        if (!confirm('Could not restore the original art (' + eSnap.message + ').\n\nContinue on the document as it is?')) return;
+    }
+
+    // Art whose bounds define where the SVG sits in the document. After a restore
+    // the old selection points at art that was replaced, so it is not used.
+    var sel = restored ? null : doc.selection;
+    var hasSelection = !!(sel && sel.length > 0 && !sel.typename); // a TextRange has .typename
+    var selItems = [];
+    if (hasSelection) for (var s = 0; s < sel.length; s++) selItems.push(sel[s]);
+
+    var defaultSvg = '';
+    try { if (/\.svg$/i.test(doc.fullName.fsName)) defaultSvg = doc.fullName.fsName; } catch (e0) {}
+
+    markTime('restore');
+    var dlgStart = new Date().getTime();
+    var opts = preset ? preset : showDialog(defaultSvg, hasSelection);
+    skipTime(dlgStart);
+    if (!opts) return;
+    if (!preset && opts.automate) return { automate: opts };
+
+    // An automated batch reads and parses the SVG once and shares the result
+    // (opts.cache): parsing it again for every entry gets slower each time, as
+    // Illustrator's script engine fills up with objects. Runs only read the shapes.
+    var allShapes = opts.cache ? opts.cache.shapes : null;
+    if (!allShapes) {
+        var svgFile = new File(opts.svgPath);
+        svgFile.encoding = 'UTF-8';
+        if (!svgFile.open('r')) { say('Could not open\n' + opts.svgPath); return; }
+        var svgText = svgFile.read();
+        svgFile.close();
+        markTime('setup: read SVG');
+        allShapes = readSvgPaths(svgText, opts.attr, geoid_attribute);
+        if (opts.cache) opts.cache.shapes = allShapes;
+    }
+    if (allShapes.length === 0) { say('No <path> elements found in the SVG.'); return; }
+
+    // Combined file (map group + hidden full group), or a single group.
+    var split = splitShapes(allShapes, range_group_suffix);
+    markTime('parse SVG');
+    var shapes = split.map.slice(0);
+    var aiRangeGroup = null, aiHiddenGroup = null;
+    if (split.rangeGroupId) {
+        aiRangeGroup = findGroup(split.rangeGroupId, split.map.length, null);
+        if (!aiRangeGroup) {
+            say('Could not find the map group "' + split.rangeGroupId + '" (' + split.map.length +
+                ' shapes) in this document, by name or by shape count.\n\nGroups and layers found:\n' +
+                containerNames() + '\n\nOpen the combined SVG itself in Illustrator and run the script on it, ' +
+                'or rename the map group or layer to "' + split.rangeGroupId + '".');
+            return;
+        }
+        if (split.hiddenGroupId) aiHiddenGroup = findGroup(split.hiddenGroupId, split.hidden.length, aiRangeGroup);
+        if (aiHiddenGroup) setContainerHidden(aiHiddenGroup, true);
+        // Undo an earlier run: remove its district copy and cut range path, and
+        // bring back the untouched range path it kept hidden.
+        var stale = [];
+        findNamed(aiRangeGroup, COPY_PREFIX, stale);
+        findNamed(aiRangeGroup, RANGE_CUT_PREFIX, stale);
+        for (var oi = 0; oi < stale.length; oi++) stale[oi].remove();
+        var backups = [];
+        findNamed(aiRangeGroup, RANGE_BACKUP_PREFIX, backups);
+        for (var bi = 0; bi < backups.length; bi++) {
+            backups[bi].hidden = false;
+            backups[bi].name = backups[bi].name.substr(RANGE_BACKUP_PREFIX.length);
+        }
+    }
+
+    markTime('find groups');
+    // Art whose bounds define where the map sits in the document.
+    var artItems = selItems.length ? selItems : [];
+    if (!artItems.length && aiRangeGroup) {
+        if (aiRangeGroup.typename === 'Layer') collectShapes([aiRangeGroup], artItems);
+        else artItems = [aiRangeGroup];
+    }
+    if (artItems.length === 0) collectLayerItems(doc.layers, artItems);
+    if (artItems.length === 0) { say('No map art found in the document.'); return; }
+
+    // The selected district: on the map, inside a range (copy it from the hidden
+    // group), or missing.
+    var selInfo = opts.geoid === null ? null : findSelected(split, opts.geoid);
+    if (selInfo && selInfo.fromHidden) shapes.push(selInfo.shape);
+
+    // Fit SVG space onto the art: uniform scale, y flipped (SVG y runs down,
+    // Illustrator's scripting y runs up).
+    var sb = svgBounds(split.map);
+    var ab = artBounds(artItems); // [left, top, right, bottom]
+    markTime('map bounds');
+    var scaleX = (ab[2] - ab[0]) / (sb.maxX - sb.minX);
+    var scaleY = (ab[1] - ab[3]) / (sb.maxY - sb.minY);
+    if (Math.abs(scaleX / scaleY - 1) > 0.01) {
+        if (auto) say('The art in the document has a different shape from the SVG\'s paths, so labels would land in the wrong places. Run once without Automate to check.');
+        if (!confirm('The art in the document has a different shape from the SVG\'s paths ' +
+            '(width/height ratio differs by ' + Math.round(Math.abs(scaleX / scaleY - 1) * 1000) / 10 + '%).\n\n' +
+            'Labels may land in the wrong places. If the document has other art (a frame, legend, ' +
+            'earlier labels), cancel, select only the map shapes and run again.\n\nContinue anyway?')) return;
+    }
+    var scale = (scaleX + scaleY) / 2;
+    function toAI(x, y) { return [ab[0] + (x - sb.minX) * scale, ab[1] - (y - sb.minY) * scale]; }
+
+    var black = new RGBColor(); black.red = 0; black.green = 0; black.blue = 0;
+
+    // Styles from the SETTINGS block.
+    var autoWidths = autoStrokeWidths(ab[2] - ab[0]);
+    // 'auto' font size, dot size, precision and PNG scale, from the map's width.
+    var autoSizes = autoLabelSizes(ab[2] - ab[0], png_width_px);
+    opts.fontSize = sizeFrom(opts.fontSize, autoSizes.font);
+    opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
+    opts.precision = sizeFrom(opts.precision, autoSizes.precision);
+    opts.pngScale = sizeFrom(opts.pngScale, autoSizes.pngScale);
+    var style;
+    try { style = {
+        def: {
+            label: rgb(default_label_fill),
+            fill: rgb(default_path_fill),
+            stroke: rgb(default_path_stroke_color),
+            width: strokeWidthFrom(default_path_stroke_width, autoWidths.def)
+        },
+        sel: {
+            label: rgb(selected_label_fill),
+            fill: rgb(selected_path_fill),
+            stroke: rgb(selected_path_stroke_color),
+            width: strokeWidthFrom(selected_path_stroke_width, autoWidths.sel)
+        }
+    }; } catch (eStyle) { say('Check the SETTINGS block at the top of the script.\n' + eStyle.message); return; }
+    function isSelected(shape) { return opts.geoid !== null && shape.geoid !== null && shape.geoid === opts.geoid; }
+
+    // Colour the map paths. Each SVG <path> came in as one path or compound path;
+    // they're paired up by matching bounds.
+    var styledPaths = 0, unmatchedPaths = 0, selectedFound = false;
+    var tol = Math.max(ab[2] - ab[0], ab[1] - ab[3]) * 0.005;
+    var aiOfShape = [];   // document item for each map shape, by index in split.map
+    var shapeBounds = [];
+    for (var sbI = 0; sbI < split.map.length; sbI++) shapeBounds.push(docBoundsOf(split.map[sbI]));
+    var leaves = [];
+    collectShapes(artItems, leaves);
+    var selectedItems = [];
+    for (var li = 0; li < leaves.length; li++) {
+        var idx = matchShape(leaves[li].geometricBounds, shapeBounds, tol);
+        if (idx < 0) { unmatchedPaths++; continue; }
+        aiOfShape[idx] = leaves[li];
+        // Parent / child: the path is named with the key its labels and leader
+        // lines carry ("geoid-0646"). The next run restores the original names.
+        try { leaves[li].name = parentKey(split.map[idx]); } catch (eNm) {}
+        if (!opts.style) continue;
+        var isSel = isSelected(split.map[idx]);
+        applyPathStyle(leaves[li], isSel ? style.sel : style.def);
+        if (isSel) selectedItems.push(leaves[li]);
+        styledPaths++;
+    }
+    // Selected district on top, so its neighbours don't cover half its outline.
+    for (var si = 0; si < selectedItems.length; si++) selectedItems[si].zOrder(ZOrderMethod.BRINGTOFRONT);
+    markTime('match + colour paths');
+
+    // Selected district inside a range: its path is NOT drawn (range_selected_as_dot).
+    // Its pole, from the hidden group's path, gets a dot in the selected label's
+    // colour, and the label sits nearby with a leader from the dot's centre.
+    var copyNote = '', cutRings = null;
+    var callout = !!(selInfo && selInfo.fromHidden && range_selected_as_dot);
+    if (callout) {
+        copyNote = '\nDistrict ' + opts.geoid + ' lies inside ' +
+            (selInfo.range ? 'the range "' + selInfo.range.attr + '"' : 'a range') +
+            ': it is marked with a dot (its path is not drawn)' +
+            (selInfo.range ? ' and removed from the range label.' : '.');
+    } else if (selInfo && selInfo.fromHidden) {
+        var source = null;
+        if (aiHiddenGroup) {
+            var hiddenLeaves = [], hiddenBounds = [];
+            collectShapes([aiHiddenGroup], hiddenLeaves);
+            for (var hl = 0; hl < hiddenLeaves.length; hl++) hiddenBounds.push(hiddenLeaves[hl].geometricBounds);
+            var hIdx = matchShape(docBoundsOf(selInfo.shape), hiddenBounds, tol);
+            if (hIdx >= 0) source = hiddenLeaves[hIdx];
+        }
+        if (source) {
+            // Items on a hidden layer can't always be duplicated: show it for the copy.
+            setContainerHidden(aiHiddenGroup, false);
+            var copy;
+            try { copy = source.duplicate(aiRangeGroup, ElementPlacement.PLACEATBEGINNING); }
+            finally { setContainerHidden(aiHiddenGroup, true); }
+            try { copy.locked = false; } catch (eL) {}
+            copy.hidden = false;
+            copy.name = COPY_PREFIX + opts.geoid;
+            applyPathStyle(copy, style.sel);
+            copyNote = '\nDistrict ' + opts.geoid + ' was copied from the hidden group onto the map' +
+                (selInfo.range ? ' and removed from the range label "' + selInfo.range.attr + '".' : '.');
+
+            // Cut the copied district out of the range path it overlaps
+            // (Pathfinder Minus Front), and read the result back for label placement.
+            var rangeItem = selInfo.range ? aiOfShape[indexIn(split.map, selInfo.range)] : null;
+            if (rangeItem) {
+                var cut = subtractFront(rangeItem, copy);
+                if (cut) {
+                    if (opts.style) applyPathStyle(cut, style.def);
+                    cutRings = itemRings(cut);
+                    copyNote += '\nIt was subtracted from the range path (Minus Front); the original range ' +
+                        'path is kept hidden in the same group.';
+                } else {
+                    copyNote += '\nIllustrator could not subtract it from the range path; use Pathfinder > ' +
+                        'Minus Front by hand. Label placement still leaves its area out.';
+                }
+            } else if (selInfo.range) {
+                copyNote += '\nThe range path was not found in the document, so nothing was subtracted.';
+            }
+        } else {
+            copyNote = '\nDistrict ' + opts.geoid + ' is only in the hidden group, and its path could not be ' +
+                'found in the document to copy; it is labelled but not drawn.';
+        }
+    }
+
+    // Leader lines sit below the labels.
+    var leaderLayer = newLayer(LAYER_PREFIX + ' - leaders');
+    var markerLayer = callout ? newLayer(LAYER_PREFIX + ' - selected marker') : null;
+    var layer1 = newLayer(LAYER_PREFIX + ' - label 1');
+    var layer2 = newLayer(LAYER_PREFIX + ' - label 2');
+    var dotLayer = opts.dot ? newLayer(LAYER_PREFIX + ' - poles') : null;
+
+    // The district copied onto the map (if any), and a point inside it. With a
+    // callout nothing is copied, so the range keeps its whole area.
+    var copiedShape = (selInfo && selInfo.fromHidden && !callout) ? selInfo.shape : null;
+    var copiedPoint = copiedShape ? labelPole(copiedShape.rings, opts.precision / scale) : null;
+
+    // The callout's dot: at the selected district's pole, in the label 1 colour.
+    var marker = null, exportMarkers = [];
+    if (callout) {
+        var mPole = labelPole(selInfo.shape.rings, opts.precision / scale);
+        var mD = Math.round(opts.fontSize * middot_size * 10) / 10;
+        var mPt = toAI(mPole.x, mPole.y), mR = mD / 2;
+        var mDot = markerLayer.pathItems.ellipse(mPt[1] + mR, mPt[0] - mR, mD, mD);
+        mDot.stroked = false; mDot.filled = true; mDot.fillColor = style.sel.label;
+        mDot.name = parentKey(selInfo.shape);
+        marker = { x: mPole.x, y: mPole.y, r: mR / scale };
+        exportMarkers.push({ classes: 'marker ' + parentKey(selInfo.shape), geoid: selInfo.shape.geoid,
+            name: selInfo.shape.attr, x: mPole.x, y: mPole.y, r: mR });
+    }
+
+    // The map as it is after the copy: the range path is the subtracted path read
+    // back from the document. If the subtraction didn't happen, the copied
+    // district's area is left out as a hole.
+    function ringsAfterCopy(shape) {
+        return (cutRings && selInfo && shape === selInfo.range) ? cutRings
+            : placementRings(shape, copiedShape, copiedPoint);
+    }
+
+    // Classed SVG export: paths in drawing order (selected district last, on top).
+    var exportPaths = [], exportSelected = [], exportLabels = [], exportDots = [];
+    for (var ep = 0; ep < shapes.length; ep++) {
+        var es = shapes[ep], esSel = isSelected(es);
+        if (es.rings.length === 0) continue;
+        if (callout && es === selInfo.shape) continue;   // shown as a dot, not a path
+        (esSel ? exportSelected : exportPaths).push({
+            classes: 'district' + (es.geoid === null ? ' range' : '') + (esSel ? ' selected' : '') + ' ' + parentKey(es),
+            geoid: es.geoid, name: es.attr, rings: ringsAfterCopy(es) });
+    }
+    exportPaths = exportPaths.concat(exportSelected);
+
+    var progress = makeProgress(shapes.length);
+    var placed = 0, noAttr = 0, noMatch = 0, failed = 0, wrapped = 0, overflow = 0, boldMissing = false;
+    var rangeWrapped = 0, rangeOverflow = 0;
+    var labelRecs = [];   // every label, for the overlap pass after this loop
+    markTime('other setup');
+    // Pass 1: create every label, plus a temporary frame for each other version
+    // of its text (its wrapped forms), without letting Illustrator lay out text
+    // in between: that layout (a redraw) is the slow part, so it happens once
+    // for all labels below instead of once per label.
+    var pendingLabels = [];
+    for (var k = 0; k < shapes.length; k++) {
+        if (k % 5 === 0) progress.update(k);
+        try {
+            var shape = shapes[k];
+            if (shape.rings.length === 0) continue;
+            if (shape.attr === null) { noAttr++; continue; }
+            var key = parentKey(shape);
+            var rings = ringsAfterCopy(shape);
+            var pole = labelPole(rings, opts.precision / scale);
+            var pt = toAI(pole.x, pole.y);
+            var lrec;
+            if (isSelected(shape)) {
+                // Selected district: label 1, best fit. One line if it stays inside
+                // the shape, otherwise group 2 on a second line, centred under group 1.
+                selectedFound = true;
+                var t1 = label1From(shape.attr, opts.re1, opts.trimZeros1);
+                if (t1 === null) { noMatch++; continue; }
+                var oneLine = t1.second === '' ? t1.first : t1.first + ' ' + t1.second;
+                var vers1 = [[oneLine]];
+                if (opts.wrap && t1.second !== '') vers1.push([t1.first, t1.second]);
+                lrec = { kind: 1, layer: layer1, versions: vers1, color: style.sel.label, font: label1Font(), fixed: true,
+                    callout: callout && shape === selInfo.shape,
+                    exp: { classes: 'label label-1 ' + key, geoid: shape.geoid, name: shape.attr, x: pole.x, y: pole.y } };
+            } else {
+                // Every other district: label 2. A path with no GEOID is a range of
+                // districts merged into one shape ("28-39, 41-47"): show the whole value.
+                // If the selected district was pulled out of this range, drop its number.
+                var exclude = (selInfo && selInfo.fromHidden && selInfo.range === shape) ? selInfo.number : null;
+                var t2 = shape.geoid === null ? rangeLabel(shape.attr, exclude) : labelFrom(shape.attr, opts.re2, opts.trimZeros2);
+                if (t2 === null) { noMatch++; continue; }
+                var vers2 = [[t2]];
+                // a range label may wrap at its commas into 2, 3, ... balanced lines
+                if (shape.geoid === null && wrap_range_labels)
+                    for (var nl = 2; ; nl++) { var tryLines = rangeLines(t2, nl); if (!tryLines) break; vers2.push(tryLines); }
+                lrec = { kind: 2, layer: layer2, versions: vers2, color: style.def.label, font: null, fixed: false,
+                    range: shape.geoid === null,
+                    exp: { classes: 'label label-2' + (shape.geoid === null ? ' range-label' : '') + ' ' + key,
+                           geoid: shape.geoid, name: shape.attr, x: pole.x, y: pole.y } };
+            }
+            lrec.key = key; lrec.pole = pole; lrec.rings = rings; lrec.pt = pt;
+            lrec.frames = [];
+            for (var vi = 0; vi < lrec.versions.length; vi++)
+                lrec.frames.push(newLabelFrame(lrec.layer, lrec.versions[vi].join('\r'), opts.fontSize, lrec.color, lrec.font));
+            lrec.tf = lrec.frames[0];
+            lrec.tf.name = key;
+            pendingLabels.push(lrec);
+            if (dotLayer) exportDots.push({ x: pole.x, y: pole.y, r: opts.dotSize / 2 });
+            if (dotLayer) {
+                var rr = opts.dotSize / 2;
+                var dot = dotLayer.pathItems.ellipse(pt[1] + rr, pt[0] - rr, rr * 2, rr * 2);
+                dot.stroked = false; dot.filled = true; dot.fillColor = black;
+                dot.name = key;
+            }
+            placed++;
+        } catch (e) {
+            failed++;
+        }
+    }
+    progress.close();
+
+    // Pass 2: lay out all text once, measure every version, keep the best one.
+    redraw();
+    var anyRewrapped = false;
+    for (var pl = 0; pl < pendingLabels.length; pl++) {
+        var lr0 = pendingLabels[pl], sizes = [];
+        for (vi = 0; vi < lr0.frames.length; vi++) {
+            var gbV = lr0.frames[vi].geometricBounds;
+            sizes.push({ w: Math.abs(gbV[2] - gbV[0]) / scale, h: Math.abs(gbV[1] - gbV[3]) / scale,
+                         lines: lr0.versions[vi].length, text: lr0.versions[vi] });
+            if (vi > 0) lr0.frames[vi].remove();
+        }
+        var chosen = 0, alts = null;
+        if (lr0.kind === 1) {
+            if (!sizeFits(sizes[0], lr0)) {
+                if (sizes.length > 1) {
+                    chosen = 1; alts = [sizes[0], sizes[1]]; wrapped++;
+                    if (!sizeFits(sizes[1], lr0)) overflow++;
+                } else overflow++;
+            }
+        } else if (lr0.range && sizes.length > 1 && !sizeFits(sizes[0], lr0)) {
+            // keep the first version that fits; if none does, the most compact block
+            var fitted = false, bestDiag = sizeDiag(sizes[0]);
+            for (vi = 1; vi < sizes.length; vi++) {
+                if (sizeFits(sizes[vi], lr0)) { chosen = vi; fitted = true; break; }
+                if (sizeDiag(sizes[vi]) < bestDiag) { bestDiag = sizeDiag(sizes[vi]); chosen = vi; }
+            }
+            if (!fitted) rangeOverflow++;
+            if (chosen > 0) { rangeWrapped++; alts = sizes.slice(0, chosen + 1); }
+        }
+        if (chosen > 0) {
+            setFrameText(lr0.tf, lr0.versions[chosen].join('\r'), opts.fontSize, lr0.color, lr0.font);
+            anyRewrapped = true;
+        }
+        lr0.exp.lines = lr0.versions[chosen].slice(0);
+        lr0.alts = alts; lr0.alt = alts ? chosen : 0;
+        exportLabels.push(lr0.exp);
+        labelRecs.push(lr0);
+    }
+    // Lay out the wrapped labels, then centre every label on its pole.
+    if (anyRewrapped) redraw();
+    for (pl = 0; pl < labelRecs.length; pl++) {
+        var gbC = labelRecs[pl].tf.geometricBounds, ptC = labelRecs[pl].pt;
+        labelRecs[pl].tf.translate(ptC[0] - (gbC[0] + gbC[2]) / 2, ptC[1] - (gbC[1] + gbC[3]) / 2);
+    }
+    markTime('labels');
+    if (callout) overflow = 0;   // a callout label sits beside its dot by design
+
+    // ---- Overlaps: shift labels off their pole where they would overlap another
+    // label (the selected one too, when it would cover its neighbours); labels with
+    // no clear spot on their path move to the nearest clear area with a leader
+    // line in the label's own text colour. ----
+    var shiftedIn = 0, shiftedOut = 0, unresolved = 0, crossing = 0, selMoved = '', exportLeaders = [], shrunk = 0, unwrapped = 0;
+    if ((shift_overlapping_labels && labelRecs.length > 1) || marker) {
+        var items = [];
+        for (var lr = 0; lr < labelRecs.length; lr++) {
+            var rec = labelRecs[lr], gbL = rec.tf.geometricBounds;
+            items.push({ x: rec.pole.x, y: rec.pole.y, w: Math.abs(gbL[2] - gbL[0]) / scale, h: Math.abs(gbL[1] - gbL[3]) / scale,
+                rings: rec.rings, area: ringsArea(rec.rings), fixed: rec.fixed, callout: !!rec.callout,
+                alts: rec.alts, alt: rec.alt || 0 });
+        }
+        var diag = Math.sqrt(Math.pow(sb.maxX - sb.minX, 2) + Math.pow(sb.maxY - sb.minY, 2));
+        var spots = resolveLabels(items, { gap: label_gap * opts.fontSize / scale, maxR: diag, vertical: horizontal_preference,
+            // the callout dot: no label may cover it
+            obstacles: marker ? [{ x: marker.x, y: marker.y, hw: marker.r, hh: marker.r }] : null,
+            shrink: label_shrink_max,
+            // shortest leader, from the label's frame to its end: the text gap plus a visible line
+            minLeader: (leader_text_gap + leader_min_length) * opts.fontSize / scale,
+            // callouts prefer blank areas off the filled districts
+            preferBlank: callout_prefer_blank, blankReach: 3 });
+        // Leader width = its path's border width (selected or default) unless set.
+        markTime('placement');
+        var leaderWidthSel = strokeWidthFrom(leader_line_width, style.sel.width);
+        var leaderWidthDef = strokeWidthFrom(leader_line_width, style.def.width);
+        // Every label's final box (its chosen version and size), for leader checks.
+        var finalBoxes = labelBoxes(items, spots);
+        // Apply every label's chosen version (fewer lines where placement chose
+        // that) and size (up to label_shrink_max smaller) first, then lay out all
+        // text once: one redraw instead of one per changed label.
+        var changed = [], anyChange = false;
+        for (lr = 0; lr < labelRecs.length; lr++) {
+            var rcA = labelRecs[lr], spA = spots[lr];
+            changed.push(false);
+            if (spA.where === 'unresolved') continue;
+            if (rcA.alts && spA.alt !== undefined && spA.alt !== rcA.alt) {
+                var altL = rcA.alts[spA.alt];
+                setFrameText(rcA.tf, altL.text.join('\r'), opts.fontSize, rcA.color, rcA.font);
+                rcA.exp.lines = altL.text.slice(0);
+                unwrapped++; changed[lr] = true;
+            }
+            var shrinkA = spA.scale && spA.scale < 1 ? spA.scale : 1;
+            if (shrinkA < 1) {
+                rcA.tf.textRange.characterAttributes.size = opts.fontSize * shrinkA;
+                rcA.exp.sizeClass = 'size-' + Math.round(shrinkA * 1000);
+                rcA.exp.classes += ' ' + rcA.exp.sizeClass;
+                shrunk++; changed[lr] = true;
+            }
+            if (changed[lr]) anyChange = true;
+        }
+        if (anyChange) redraw();
+        // Then move each label to its spot (re-centring the changed ones) and
+        // draw its leader.
+        for (lr = 0; lr < labelRecs.length; lr++) {
+            var rc = labelRecs[lr], sp = spots[lr];
+            if (sp.where === 'unresolved') { unresolved++; continue; }
+            if (sp.where === 'pole' && !changed[lr]) continue;
+            var tgt = toAI(sp.x, sp.y), gbT = rc.tf.geometricBounds;
+            rc.tf.translate(tgt[0] - (gbT[0] + gbT[2]) / 2, tgt[1] - (gbT[1] + gbT[3]) / 2);
+            rc.exp.x = sp.x; rc.exp.y = sp.y;
+            if (sp.where === 'pole') continue;
+            if (rc.fixed) { if (!rc.callout) selMoved = sp.where; }
+            else if (sp.where === 'outside') shiftedOut++; else shiftedIn++;
+            if (sp.crossing) crossing++;
+            if (sp.leader) {
+                // Start the leader at the edge of the text itself (the nearest
+                // line of glyphs), not at the label's frame.
+                var tRects = textLineRects(rc.tf);
+                // The nearest point on the text whose line to the leader's end
+                // crosses no other label; if none, the start found during
+                // placement (the frame's edge).
+                var tStart = tRects ? textLeaderStart(sp.leader[2], sp.leader[3], tRects, finalBoxes, lr) : null;
+                if (tStart) { sp.leader[0] = tStart[0]; sp.leader[1] = tStart[1]; }
+                sp.leader = gapLeader(sp.leader, leader_text_gap * opts.fontSize / scale);
+                // Leader colour = the label's text colour (label 1 or label 2),
+                // unless leader_line_color names a colour.
+                var lColor = leader_line_color === 'auto'
+                    ? (rc.fixed ? selected_label_fill : default_label_fill) : leader_line_color;
+                var ln = leaderLayer.pathItems.add();
+                ln.setEntirePath([toAI(sp.leader[0], sp.leader[1]), toAI(sp.leader[2], sp.leader[3])]);
+                ln.filled = false; ln.stroked = true;
+                ln.strokeColor = rgb(lColor); ln.strokeWidth = rc.fixed ? leaderWidthSel : leaderWidthDef;
+                ln.strokeCap = StrokeCap.ROUNDENDCAP;
+                ln.name = 'leader ' + rc.key;
+                exportLeaders.push({ classes: 'leader ' + (rc.fixed ? 'leader-1 ' : 'leader-2 ') + rc.key,
+                    x1: sp.leader[0], y1: sp.leader[1], x2: sp.leader[2], y2: sp.leader[3] });
+            }
+        }
+    }
+    if (leaderLayer.pageItems.length === 0) leaderLayer.remove();
+    markTime('moving + leaders');
+
+    // Save the classed SVG in the output folder, or next to the source: <GEOID>.svg
+    var exportNote = '';
+    if (opts.exportSvg) {
+        try {
+            var srcFile = new File(opts.svgPath);
+            var base = srcFile.name.replace(/\.svg$/i, '');
+            // Named like the PNG: <GEOID>.svg, or <STATEFP>.svg for the whole state.
+            var svgName = String(opts.geoid !== null ? opts.geoid : (opts.statefp || base + '_labelled')).replace(/[\\\/:*?"<>|]/g, '_');
+            var outDir = opts.outputFolder || srcFile.parent.fsName;
+            var outFile = new File(outDir + '/' + svgName + '.svg');
+            // Never write over the source SVG itself.
+            if (outFile.fsName.toLowerCase() === srcFile.fsName.toLowerCase()) outFile = new File(outDir + '/' + svgName + '_labelled.svg');
+            var svgOut = buildClassedSvg({
+                box: sb, scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
+                css: {
+                    defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
+                    selFill: hexColor(selected_path_fill), selStroke: hexColor(selected_path_stroke_color), selWidth: style.sel.width,
+                    defLabel: hexColor(default_label_fill), selLabel: hexColor(selected_label_fill),
+                    fontSize: opts.fontSize, bold: label_1_bold, fontFamily: css_font_family, shrink: label_shrink_max,
+                    leaderColor: leader_line_color === 'auto' ? null : hexColor(leader_line_color),
+                    leaderWidth: leader_line_width === 'auto' ? null : strokeWidthFrom(leader_line_width, style.def.width)
+                },
+                paths: exportPaths, labels: exportLabels, dots: exportDots, leaders: exportLeaders, markers: exportMarkers
+            });
+            outFile.encoding = 'UTF-8';
+            outFile.lineFeed = 'Unix';
+            if (!outFile.open('w')) throw new Error('cannot write ' + outFile.fsName);
+            outFile.write(svgOut);
+            outFile.close();
+            exportNote = '\nSaved the classed SVG: ' + outFile.fsName;
+            markTime('SVG export');
+        } catch (eExp) {
+            exportNote = '\nCould not save the classed SVG: ' + eExp.message;
+        }
+    }
+
+    // Save a PNG of the finished map, asking where (suggested name: <geoid>.png)
+    if (opts.exportPng) {
+        try {
+            // Finish every pending change on screen first, so the map behind the
+            // Save dialog, and the PNG, show the final label sizes.
+            doc.selection = null;
+            redraw();
+            // Ask where to save it, suggesting <selected GEOID>.png in the source folder
+            // (<STATEFP>.png, e.g. 06.png, when the whole state is selected).
+            var pngSrc = new File(opts.svgPath);
+            var pngName = opts.geoid !== null ? opts.geoid
+                : (opts.statefp || pngSrc.name.replace(/\.svg$/i, '') + '_labelled');
+            var suggested = new File((opts.outputFolder || pngSrc.parent.fsName) + '/' + pngName.replace(/[\\\/:*?"<>|]/g, '_') + '.png');
+            var pngFile = suggested;
+            if (!auto) {   // automated: save to the output folder without asking
+                var saveStart = new Date().getTime();
+                pngFile = suggested.saveDlg('Save the map as PNG',
+                    $.os.indexOf('Windows') >= 0 ? 'PNG image:*.png' : function (f) { return f instanceof Folder || /\.png$/i.test(f.name); });
+                skipTime(saveStart);
+            }
+            if (!pngFile) throw { message: 'cancelled', cancelled: true };
+            if (!/\.png$/i.test(pngFile.name)) pngFile = new File(pngFile.fsName + '.png');
+            var pct = Math.max(10, Math.min(776, opts.pngScale));
+            doc.selection = null;
+            // Export to a plain-named temporary file, check it is a complete PNG, and
+            // only then copy it to the chosen name. If the first export is not a valid
+            // PNG, try again at 100% cropped to the artboard.
+            var attempts = [{ scale: pct, clip: false }, { scale: 100, clip: true }];
+            var png = null, used = null, lastProblem = '';
+            for (var at = 0; at < attempts.length && !png; at++) {
+                var tmp = new File(Folder.temp.fsName + '/polylabel_export_' + new Date().getTime() + '.png');
+                var po24 = new ExportOptionsPNG24();
+                po24.antiAliasing = true;
+                po24.transparency = png_transparent;
+                po24.artBoardClipping = attempts[at].clip;   // false: crop to the visible art
+                po24.horizontalScale = attempts[at].scale;
+                po24.verticalScale = attempts[at].scale;
+                try { doc.exportFile(tmp, ExportType.PNG24, po24); } catch (eX) { lastProblem = eX.message; continue; }
+                var info = pngInfo(tmp);
+                if (info.ok) { png = tmp; used = attempts[at]; used.info = info; }
+                else { lastProblem = info.problem; try { tmp.remove(); } catch (eR) {} }
+            }
+            if (!png) throw new Error('Illustrator did not write a valid PNG (' + lastProblem + ').');
+            if (pngFile.exists) pngFile.remove();
+            if (!png.copy(pngFile.fsName)) throw new Error('could not copy the PNG to ' + pngFile.fsName + ': ' + png.error);
+            png.remove();
+            var check = pngInfo(pngFile);
+            if (!check.ok) throw new Error('the saved file is not a valid PNG (' + check.problem + ').');
+            markTime('PNG export');
+            exportNote += '\nSaved the PNG (' + check.width + ' x ' + check.height + ' px, ' + used.scale + '%' +
+                (used.clip ? ', cropped to the artboard: the first export was not a valid PNG' : '') + '): ' + pngFile.fsName;
+        } catch (ePng) {
+            exportNote += ePng.cancelled ? '\nPNG not saved (cancelled).' : '\nCould not save the PNG: ' + ePng.message;
+        }
+    }
+
+    var summary = ('Labelled ' + placed + ' of ' + shapes.length + ' shapes.' + restoreNote + exportNote +
+        (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + geoid_attribute + ' = "' + opts.geoid + '", so nothing got label 1.') +
+        copyNote +
+        (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
+        (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
+        (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line,' : 'within its district') +
+            ' so it doesn\'t cover other labels.' : '') +
+        (unwrapped ? '\n' + unwrapped + ' wrapped label(s) put back on fewer lines, which left more space between labels.' : '') +
+        (shrunk ? '\n' + shrunk + ' label(s) set up to ' + Math.round(label_shrink_max * 100) + '% smaller to separate them or fit their path.' : '') +
+        (crossing ? '\n' + crossing + ' leader line(s) had no route clear of other labels and cross one.' : '') +
+        (unresolved ? '\n' + unresolved + ' label(s) could not find any clear spot and were left on their centre.' : '') +
+        (boldMissing ? '\nNo bold font found, so label 1 is in the regular font.' : '') +
+        (wrapped ? '\nThe selected label wrapped onto two lines.' : '') +
+        (overflow ? '\nThe selected label still extends outside its shape.' : '') +
+        (rangeWrapped ? '\n' + rangeWrapped + ' range label(s) wrapped onto more lines.' : '') +
+        (rangeOverflow ? '\n' + rangeOverflow + ' range label(s) still extend outside their shape.' : '') +
+        (opts.style ? '\nColoured ' + styledPaths + ' map paths (borders ' + style.def.width + ' pt, selected ' +
+            style.sel.width + ' pt).' + (unmatchedPaths ? ' ' + unmatchedPaths + ' paths in the document matched no SVG path and were left as they were.' : '') : '') +
+        (noAttr ? '\n' + noAttr + ' paths have no ' + opts.attr + ' attribute.' : '') +
+        (noMatch ? '\n' + noMatch + ' values matched neither pattern.' : '') +
+        (failed ? '\n' + failed + ' shapes failed.' : '') + timingNote());
+    if (auto) {
+        var problems = [];
+        if (placed < shapes.length) problems.push((shapes.length - placed) + ' not labelled');
+        if (unresolved) problems.push(unresolved + ' with no clear spot');
+        if (crossing) problems.push(crossing + ' leader(s) crossing a label');
+        if (opts.exportSvg && exportNote.indexOf('Saved the classed SVG') < 0) problems.push('SVG not saved');
+        if (opts.exportPng && exportNote.indexOf('Saved the PNG') < 0) problems.push('PNG not saved');
+        return { problems: problems, summary: summary,
+                 line: placed + '/' + shapes.length + ' labelled' + (shiftedOut ? ', ' + shiftedOut + ' with a leader' : '') +
+                       (problems.length ? '; ' + problems.join(', ') : '') };
+    }
+    alert(summary);
+
+    // ---------- helpers ----------
+
+    // Is this file a complete PNG? Checks the signature, the IHDR header and the
+    // IEND trailer; returns { ok, width, height, problem }.
+    function pngInfo(f) {
+        if (!f.exists) return { ok: false, problem: 'no file was written' };
+        f.encoding = 'BINARY';
+        if (!f.open('r')) return { ok: false, problem: 'cannot read the file' };
+        var len = f.length, head = f.read(24);
+        f.seek(Math.max(0, len - 12));
+        var tail = f.read(12);
+        f.close();
+        if (len < 57) return { ok: false, problem: 'file is only ' + len + ' bytes' };
+        var sig = [137, 80, 78, 71, 13, 10, 26, 10];
+        for (var i = 0; i < 8; i++) if (head.charCodeAt(i) !== sig[i]) return { ok: false, problem: 'not a PNG signature' };
+        if (head.substr(12, 4) !== 'IHDR') return { ok: false, problem: 'no PNG header' };
+        if (tail.substr(4, 4) !== 'IEND') return { ok: false, problem: 'file is cut short (no PNG end marker)' };
+        function u32(s, o) { return ((s.charCodeAt(o) << 24) >>> 0) + (s.charCodeAt(o + 1) << 16) + (s.charCodeAt(o + 2) << 8) + s.charCodeAt(o + 3); }
+        var w = u32(head, 16), h = u32(head, 20);
+        if (!w || !h) return { ok: false, problem: 'image is 0 pixels' };
+        return { ok: true, width: w, height: h };
+    }
+
+    // Illustrator lays out text lazily: until a redraw, a frame's bounds (and the
+    // screen, and an export) can still show it at its default size. Redraws are
+    // the slow part of a run, so they are counted for the timing summary.
+    function redraw() { app.redraw(); redrawCount++; }
+
+    // A new point-text label (lines separated by \r), every line centred. It is
+    // not laid out yet: measure it only after a redraw. font: a TextFont or null.
+    function newLabelFrame(layer, text, size, color, font) {
+        var tf = layer.textFrames.add();
+        setFrameText(tf, text, size, color, font);
+        return tf;
+    }
+    function setFrameText(tf, text, size, color, font) {
+        tf.contents = text;
+        if (font) tf.textRange.characterAttributes.textFont = font;
+        tf.textRange.characterAttributes.size = size;
+        tf.textRange.characterAttributes.fillColor = color;
+        tf.textRange.paragraphAttributes.justification = Justification.CENTER;
+    }
+
+    // Does a label of this size (SVG units) fit inside its shape at its pole?
+    function sizeFits(sz, lrec) {
+        return rectFits(lrec.pole.x, lrec.pole.y, sz.w / 2, sz.h / 2, lrec.rings);
+    }
+    function sizeDiag(sz) { return Math.sqrt(sz.w * sz.w + sz.h * sz.h); }
+
+    // Timing: seconds spent in each step of the run, for the summary.
+    // Leave time spent waiting in a dialog (since t0) out of the step being timed.
+    function skipTime(t0) {
+        var waited = new Date().getTime() - t0;
+        dialogSeconds += waited / 1000; timeLast += waited;
+    }
+    function markTime(step) {
+        var now = new Date().getTime();
+        timeMarks.push({ step: step, s: (now - timeLast) / 1000 });
+        timeLast = now;
+    }
+    function timingNote() {
+        var parts = [], total = 0;
+        for (var t = 0; t < timeMarks.length; t++) {
+            total += timeMarks[t].s;
+            parts.push(timeMarks[t].step + ' ' + timeMarks[t].s.toFixed(1) + ' s');
+        }
+        return '\nTime: ' + parts.join(', ') + '; total ' + total.toFixed(1) + ' s (' + redrawCount + ' redraws' +
+            (dialogSeconds ? '; not counting ' + dialogSeconds.toFixed(0) + ' s in dialogs' : '') + ').';
+    }
+    // Bold font for label 1, looked up once: the Bold style of the font new text
+    // gets in this document, else Myriad Pro Bold, else Arial Bold.
+    var boldFontCache;
+    function label1Font() {
+        if (!label_1_bold) return null;
+        if (boldFontCache !== undefined) return boldFontCache;
+        boldFontCache = null;
+        var family = '';
+        try {
+            var probe = layer1.textFrames.add();
+            probe.contents = 'x';
+            family = probe.textRange.characterAttributes.textFont.family;
+            probe.remove();
+        } catch (eProbe) {}
+        var fonts = app.textFonts, fallback = null;
+        for (var i = 0; i < fonts.length && !boldFontCache; i++) {
+            var f = fonts[i];
+            if (f.family === family && /^bold$/i.test(f.style)) boldFontCache = f;
+            else if (!fallback && f.family === family && /bold/i.test(f.style) && !/italic|oblique|semi|demi|extra|ultra|cond/i.test(f.style)) fallback = f;
+        }
+        if (!boldFontCache) boldFontCache = fallback;
+        var names = ['MyriadPro-Bold', 'Arial-BoldMT'];
+        for (var n = 0; n < names.length && !boldFontCache; n++) {
+            try { boldFontCache = app.textFonts.getByName(names[n]); } catch (eName) {}
+        }
+        if (!boldFontCache) boldMissing = true;
+        return boldFontCache;
+    }
+
+    // Every group and layer (sublayers included) in the document. Depending on the
+    // Illustrator version and how the file was opened, an SVG <g id> can arrive as a
+    // group or as a (sub)layer.
+    function allContainers() {
+        var out = [], i;
+        for (i = 0; i < doc.groupItems.length; i++) if (!inScriptLayer(doc.groupItems[i])) out.push(doc.groupItems[i]);
+        (function addLayers(layers) {
+            for (var j = 0; j < layers.length; j++) {
+                if (layers[j].name.indexOf(LAYER_PREFIX) === 0) continue;
+                out.push(layers[j]);
+                addLayers(layers[j].layers);
+            }
+        })(doc.layers);
+        return out;
+    }
+
+    // Illustrator escapes some characters in names as _xHH_ and adds _1_, _2_ ...
+    // to duplicates; compare without those and without case.
+    function normName(n) {
+        return String(n).replace(/_x([0-9A-Fa-f]{2,4})_/g, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
+            .replace(/_\d+_$/, '').replace(/^\s+|\s+$/g, '').toLowerCase();
+    }
+
+    // Shape count of a container, the way the SVG counts it: ignores this script's
+    // own copied/cut items, counts its hidden range backup (the original path).
+    function shapeCount(c) {
+        var n = 0;
+        (function walk(items) {
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                if (it.name.indexOf(COPY_PREFIX) === 0 || it.name.indexOf(RANGE_CUT_PREFIX) === 0) continue;
+                if (it.typename === 'GroupItem') walk(it.pageItems);
+                else if (it.typename === 'CompoundPathItem') n++;
+                else if (it.typename === 'PathItem' && it.closed && !it.clipping && !it.guides) n++;
+            }
+        })(c.pageItems);
+        if (c.typename === 'Layer') for (var s = 0; s < c.layers.length; s++) n += shapeCount(c.layers[s]);
+        return n;
+    }
+
+    // The document's group (or layer) for an SVG group: by name first, then, if
+    // Illustrator dropped or changed the name, the one container holding exactly
+    // as many shapes as the SVG group (excluding `not`).
+    function findGroup(name, count, not) {
+        var cs = allContainers(), want = normName(name), i;
+        for (i = 0; i < cs.length; i++) if (cs[i] !== not && normName(cs[i].name) === want) return cs[i];
+        var hits = [];
+        for (i = 0; i < cs.length; i++) if (cs[i] !== not && shapeCount(cs[i]) === count) hits.push(cs[i]);
+        // A layer and the single group inside it can both match: take the innermost.
+        for (i = hits.length - 1; i >= 0; i--) {
+            for (var k = 0; k < hits.length; k++) if (k !== i && isInside(hits[k], hits[i])) { hits.splice(i, 1); break; }
+        }
+        return hits.length === 1 ? hits[0] : null;
+    }
+
+    function isInside(item, container) {
+        for (var p = item.parent; p && p.typename !== 'Document'; p = p.parent) if (p === container) return true;
+        return false;
+    }
+
+    function setContainerHidden(c, hide) {
+        if (c.typename === 'Layer') c.visible = !hide; else c.hidden = hide;
+    }
+
+    function containerNames() {
+        var cs = allContainers(), names = [];
+        for (var i = 0; i < cs.length && names.length < 12; i++)
+            names.push('  ' + (cs[i].typename === 'Layer' ? 'layer' : 'group') + ' "' + cs[i].name + '" (' + shapeCount(cs[i]) + ' shapes)');
+        return names.join('\n');
+    }
+
+    // Items under group (at any depth) whose name starts with prefix.
+    function findNamed(group, prefix, out) {
+        for (var i = 0; i < group.pageItems.length; i++) {
+            var it = group.pageItems[i];
+            if (it.name.indexOf(prefix) === 0) out.push(it);
+            else if (it.typename === 'GroupItem') findNamed(it, prefix, out);
+        }
+    }
+
+    function indexIn(list, item) {
+        for (var i = 0; i < list.length; i++) if (list[i] === item) return i;
+        return -1;
+    }
+
+    // Document point -> SVG viewport point (the inverse of toAI).
+    function fromAI(x, y) { return [sb.minX + (x - ab[0]) / scale, sb.minY + (ab[1] - y) / scale]; }
+
+    // The boxes of the glyphs actually drawn, one per line of text, in SVG units:
+    // a temporary outlined copy of the label is measured and deleted. null if
+    // that fails (the leader then starts at the label's frame).
+    function textLineRects(tf) {
+        var g = null;
+        try {
+            g = tf.duplicate().createOutline();
+            var boxes = [];
+            (function walk(it) {
+                if (it.typename === 'GroupItem') { for (var w = 0; w < it.pageItems.length; w++) walk(it.pageItems[w]); }
+                else boxes.push(it.geometricBounds);
+            })(g);
+            g.remove(); g = null;
+            if (!boxes.length) return null;
+            var nLines = String(tf.contents).split(/[\r\n]+/).length;
+            // Glyphs top to bottom; split into lines at the largest vertical gaps.
+            boxes.sort(function (a, b) { return (b[1] + b[3]) - (a[1] + a[3]); });
+            var cuts = [];
+            for (var c = 1; c < boxes.length; c++)
+                cuts.push({ at: c, gap: (boxes[c - 1][1] + boxes[c - 1][3]) / 2 - (boxes[c][1] + boxes[c][3]) / 2 });
+            cuts.sort(function (a, b) { return b.gap - a.gap; });
+            cuts = cuts.slice(0, nLines - 1);
+            cuts.sort(function (a, b) { return a.at - b.at; });
+            var rects = [], start = 0;
+            for (c = 0; c <= cuts.length; c++) {
+                var end = c < cuts.length ? cuts[c].at : boxes.length;
+                var L = Infinity, T = -Infinity, R = -Infinity, B = Infinity;
+                for (var q = start; q < end; q++) {
+                    L = Math.min(L, boxes[q][0]); T = Math.max(T, boxes[q][1]);
+                    R = Math.max(R, boxes[q][2]); B = Math.min(B, boxes[q][3]);
+                }
+                var p0 = fromAI(L, T), p1 = fromAI(R, B);
+                rects.push({ x0: p0[0], y0: p0[1], x1: p1[0], y1: p1[1] });
+                start = end;
+            }
+            return rects;
+        } catch (eOut) {
+            try { if (g) g.remove(); } catch (eRm) {}
+            return null;
+        }
+    }
+
+    // A path or compound path's outline as rings in SVG units (anchor points;
+    // Pathfinder output from straight-edged Census shapes is straight-edged).
+    function itemRings(item) {
+        var paths = item.typename === 'CompoundPathItem' ? item.pathItems : [item], rings = [];
+        for (var i = 0; i < paths.length; i++) {
+            var pts = paths[i].pathPoints, ring = [];
+            for (var j = 0; j < pts.length; j++) {
+                var a = pts[j].anchor;
+                ring.push(fromAI(a[0], a[1]));
+            }
+            if (ring.length >= 3) rings.push(ring);
+        }
+        return rings;
+    }
+
+    // Pathfinder Minus Front: back loses the area of front. front is left as it is.
+    // An untouched duplicate of back is kept hidden just behind it (so a later run
+    // can restore it). Returns the new path / compound path, or null on failure
+    // (then back is put back as it was).
+    function subtractFront(back, front) {
+        var origName = back.name;
+        var backup = back.duplicate(back, ElementPlacement.PLACEAFTER);
+        backup.hidden = true;
+        backup.name = RANGE_BACKUP_PREFIX + origName;
+        var cutter = front.duplicate(front, ElementPlacement.PLACEAFTER);
+        var work = back.parent.groupItems.add();
+        work.move(back, ElementPlacement.PLACEBEFORE);
+        back.move(work, ElementPlacement.PLACEATEND);
+        cutter.move(work, ElementPlacement.PLACEATBEGINNING);
+        var result = null;
+        try {
+            doc.selection = null;
+            work.selected = true;
+            app.executeMenuCommand('Live Pathfinder Subtract');
+            app.executeMenuCommand('expandStyle');
+            var out = doc.selection;
+            if (!out || out.length !== 1) throw new Error('Pathfinder gave no single result');
+            result = out[0];
+            doc.selection = null;
+            // Expanding leaves the result wrapped in group(s): unwrap.
+            while (result.typename === 'GroupItem' && result.pageItems.length === 1) {
+                var child = result.pageItems[0];
+                child.move(result, ElementPlacement.PLACEBEFORE);
+                result.remove();
+                result = child;
+            }
+            if (result.typename !== 'PathItem' && result.typename !== 'CompoundPathItem') {
+                throw new Error('Pathfinder gave a ' + result.typename);
+            }
+            result.name = RANGE_CUT_PREFIX + origName;
+            return result;
+        } catch (e) {
+            // Put things back: drop the working items, the backup becomes the range path.
+            doc.selection = null;
+            try { work.remove(); } catch (e1) {}
+            try { if (result) result.remove(); } catch (e2) {}
+            backup.hidden = false;
+            backup.name = origName;
+            return null;
+        }
+    }
+
+    function rgb(setting) {
+        var v = parseColor(setting), c = new RGBColor();
+        c.red = v[0]; c.green = v[1]; c.blue = v[2];
+        return c;
+    }
+
+    // An SVG shape's bounds in document points: [left, top, right, bottom].
+    function docBoundsOf(shape) {
+        var b = svgBounds([shape]);
+        var tl = toAI(b.minX, b.minY), br = toAI(b.maxX, b.maxY);
+        return [tl[0], tl[1], br[0], br[1]];
+    }
+
+    // Closed paths and compound paths, looking inside groups.
+    function collectShapes(items, out) {
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i];
+            if (it.typename === 'Layer') { collectShapes(it.pageItems, out); collectShapes(it.layers, out); }
+            else if (it.typename === 'GroupItem') collectShapes(it.pageItems, out);
+            else if (it.hidden) continue; // e.g. the hidden backup of a cut range path
+            else if (it.typename === 'CompoundPathItem') out.push(it);
+            else if (it.typename === 'PathItem' && it.closed && !it.clipping && !it.guides) out.push(it);
+        }
+    }
+
+    function applyPathStyle(item, st) {
+        var parts = item.typename === 'CompoundPathItem' ? item.pathItems : [item];
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i];
+            p.filled = true;
+            p.fillColor = st.fill;
+            p.stroked = true;
+            p.strokeColor = st.stroke;
+            p.strokeWidth = st.width;
+        }
+    }
+
+    function collectLayerItems(layers, out) {
+        for (var i = 0; i < layers.length; i++) {
+            var l = layers[i];
+            if (!l.visible || l.name.indexOf(LAYER_PREFIX) === 0) continue;
+            for (var j = 0; j < l.pageItems.length; j++) {
+                var it = l.pageItems[j];
+                if (!it.hidden && !it.guides) out.push(it);
+            }
+            collectLayerItems(l.layers, out);
+        }
+    }
+
+    function artBounds(items) {
+        var L = Infinity, T = -Infinity, R = -Infinity, B = Infinity;
+        for (var i = 0; i < items.length; i++) {
+            var g = items[i].geometricBounds;
+            if (g[0] < L) L = g[0];
+            if (g[1] > T) T = g[1];
+            if (g[2] > R) R = g[2];
+            if (g[3] < B) B = g[3];
+        }
+        return [L, T, R, B];
+    }
+
+    function svgBounds(list) {
+        var b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        for (var i = 0; i < list.length; i++) {
+            for (var r = 0; r < list[i].rings.length; r++) {
+                var ring = list[i].rings[r];
+                for (var j = 0; j < ring.length; j++) {
+                    var p = ring[j];
+                    if (p[0] < b.minX) b.minX = p[0];
+                    if (p[0] > b.maxX) b.maxX = p[0];
+                    if (p[1] < b.minY) b.minY = p[1];
+                    if (p[1] > b.maxY) b.maxY = p[1];
+                }
+            }
+        }
+        return b;
+    }
+
+    // ----- original-art snapshot -----
+    // The first run copies every item of every layer (except this script's own
+    // layers) into a hidden, locked layer, tagging each copy with its layer and
+    // name. Later runs delete this script's layers and the current art, and put
+    // copies of the snapshot back in the same layers, order and names. Returns
+    // true if it restored, false if it took the first snapshot.
+    function restoreOrSnapshot() {
+        var snap = null, i;
+        for (i = 0; i < doc.layers.length; i++) if (doc.layers[i].name === SNAPSHOT_LAYER) { snap = doc.layers[i]; break; }
+        // 1. Remove this script's layers (labels, dots), but not the snapshot.
+        removeScriptLayers(snap);
+        if (!snap) { takeSnapshot(); return false; }
+
+        // 2. Remove the current art from every other layer.
+        eachArtLayer(function (layer) {
+            for (var k = layer.pageItems.length - 1; k >= 0; k--) {
+                try { layer.pageItems[k].locked = false; } catch (eLk) {}
+                layer.pageItems[k].remove();
+            }
+        });
+        // 3. Copy the snapshot back, top to bottom, into the layers it came from.
+        withLayerOpen(snap, function () {
+            var byPath = {};
+            eachArtLayer(function (layer, path) { byPath[path] = layer; });
+            for (var j = 0; j < snap.pageItems.length; j++) {
+                var item = snap.pageItems[j], tag = String(item.name).split('|');
+                if (tag.length < 3) continue;
+                var target = byPath[tag[1]];
+                if (!target) { target = doc.layers.add(); target.name = decodeURIComponent(tag[1].split('/').pop()); byPath[tag[1]] = target; }
+                withLayerOpen(target, function () {
+                    var copy = item.duplicate(target, ElementPlacement.PLACEATEND);
+                    copy.name = decodeURIComponent(tag.slice(2).join('|'));
+                });
+            }
+        });
+        doc.selection = null;
+        restoreNote = '\nRestored the original art before labelling (kept in the hidden layer "' + SNAPSHOT_LAYER + '").';
+        return true;
+    }
+
+    function takeSnapshot() {
+        var items = [];
+        eachArtLayer(function (layer, path) {
+            for (var k = 0; k < layer.pageItems.length; k++) items.push({ item: layer.pageItems[k], layer: layer, path: path });
+        });
+        var snap = doc.layers.add();
+        snap.name = SNAPSHOT_LAYER;
+        snap.zOrder(ZOrderMethod.SENDTOBACK);
+        for (var n = 0; n < items.length; n++) {
+            (function (it, idx) {
+                withLayerOpen(it.layer, function () {
+                    var copy = it.item.duplicate(snap, ElementPlacement.PLACEATEND);
+                    copy.name = idx + '|' + it.path + '|' + encodeURIComponent(it.item.name);
+                    // A document labelled by an older version of this script: keep
+                    // its untouched range path, not the copied district or cut range.
+                    if (copy.typename === 'GroupItem') {
+                        var junk = [], backups = [];
+                        findNamed(copy, COPY_PREFIX, junk);
+                        findNamed(copy, RANGE_CUT_PREFIX, junk);
+                        for (var q = 0; q < junk.length; q++) junk[q].remove();
+                        findNamed(copy, RANGE_BACKUP_PREFIX, backups);
+                        for (q = 0; q < backups.length; q++) {
+                            backups[q].hidden = false;
+                            backups[q].name = backups[q].name.substr(RANGE_BACKUP_PREFIX.length);
+                        }
+                    }
+                });
+            })(items[n], n);
+        }
+        snap.visible = false;
+        snap.locked = true;
+        restoreNote = '\nSaved a copy of the original art in the hidden layer "' + SNAPSHOT_LAYER +
+            '"; the next run restores it before labelling. Delete that layer to start over from the document as it is.';
+    }
+
+    // Every layer and sublayer except this script's, with a path of encoded names.
+    function eachArtLayer(fn) {
+        (function walk(layers, prefix) {
+            for (var i = 0; i < layers.length; i++) {
+                var l = layers[i];
+                if (!prefix && l.name.indexOf(LAYER_PREFIX) === 0) continue;
+                var path = (prefix ? prefix + '/' : '') + encodeURIComponent(l.name);
+                withLayerOpen(l, function () { fn(l, path); });
+                walk(l.layers, path);
+            }
+        })(doc.layers, '');
+    }
+
+    // Run fn with layer (and its parent layers) unlocked and visible, then put
+    // their lock and visibility back.
+    function withLayerOpen(layer, fn) {
+        var chain = [], saved = [], p;
+        for (p = layer; p && p.typename === 'Layer'; p = p.parent) chain.push(p);
+        for (p = chain.length - 1; p >= 0; p--) {
+            saved[p] = { locked: chain[p].locked, visible: chain[p].visible };
+            chain[p].locked = false; chain[p].visible = true;
+        }
+        try { fn(); }
+        finally {
+            for (p = 0; p < chain.length; p++) { chain[p].locked = saved[p].locked; chain[p].visible = saved[p].visible; }
+        }
+    }
+
+    function removeScriptLayers(keep) {
+        for (var i = doc.layers.length - 1; i >= 0; i--) {
+            var l = doc.layers[i];
+            if (l !== keep && l.name.indexOf(LAYER_PREFIX) === 0) { l.locked = false; l.visible = true; l.remove(); }
+        }
+    }
+
+    function inScriptLayer(item) {
+        for (var p = item.parent; p && p.typename !== 'Document'; p = p.parent)
+            if (p.typename === 'Layer' && p.name.indexOf(LAYER_PREFIX) === 0) return true;
+        return false;
+    }
+
+    function newLayer(name) {
+        var l = doc.layers.add();
+        l.name = name;
+        return l;
+    }
+
+    function showDialog(svgPath, fromSelection) {
+        var w = new Window('dialog', 'Polylabel - label shapes from SVG attributes');
+        w.alignChildren = 'fill';
+
+        var src = w.add('panel', undefined, 'Source SVG');
+        src.alignChildren = 'fill';
+        var fr = src.add('group');
+        var pathField = fr.add('edittext', undefined, svgPath);
+        pathField.characters = 40;
+        var browse = fr.add('button', undefined, 'Browse...');
+        var ar = src.add('group');
+        ar.add('statictext', undefined, 'Attribute:');
+        var attrField = ar.add('edittext', undefined, label_attribute);
+        attrField.characters = 20;
+        src.add('statictext', undefined, 'Map position taken from ' +
+            (fromSelection ? 'the selected art.' : 'all visible art (nothing selected).'));
+
+        var ps = w.add('panel', undefined, 'Selected district');
+        ps.alignChildren = 'left';
+        // A list of the SVG's GEOIDs, read from the file in the Source SVG field
+        // (and re-read when that changes). The first entry, the state's STATEFP,
+        // means no district is selected. Starts on selected_geoid if it is listed.
+        var gr = ps.add('group');
+        gr.add('statictext', undefined, 'Selected ' + geoid_attribute + ':');
+        var geoidList = gr.add('dropdownlist', undefined, []);
+        geoidList.preferredSize.width = 320;
+        var choices = [];
+        function loadChoices(path, want) {
+            choices = [];
+            var f = new File(path);
+            if (f.exists) {
+                f.encoding = 'UTF-8';
+                if (f.open('r')) {
+                    var t = f.read(); f.close();
+                    choices = geoidChoices(t, attrField.text || label_attribute, geoid_attribute, statefp_attribute);
+                }
+            }
+            geoidList.removeAll();
+            var pick = 0;
+            for (var c = 0; c < choices.length; c++) {
+                geoidList.add('item', choices[c].text);
+                if (want !== null && want !== undefined && choices[c].value === String(want)) pick = c;
+            }
+            if (choices.length) geoidList.selection = pick;
+        }
+        function currentGeoid() {
+            return geoidList.selection ? choices[geoidList.selection.index].value : null;
+        }
+        loadChoices(svgPath, selected_geoid);
+        browse.onClick = function () {
+            var f = File.openDialog('Select the source SVG', 'SVG files:*.svg');
+            if (f) { var keep = currentGeoid(); pathField.text = f.fsName; loadChoices(f.fsName, keep); }
+        };
+        pathField.onChange = function () { loadChoices(pathField.text, currentGeoid()); };
+        var styleBox = ps.add('checkbox', undefined, 'Colour the map paths (colours are set at the top of the script)');
+        styleBox.value = true;
+
+        var p1 = w.add('panel', undefined, 'Label 1: selected district (layer "' + LAYER_PREFIX + ' - label 1")');
+        p1.alignChildren = 'left';
+        var re1 = row(p1, 'Regex:', '([^\\s]+)\\s([^\\s]+)$', 20);
+        var trim1 = p1.add('checkbox', undefined, 'Trim leading zeros from group 2');
+        trim1.value = true;
+        var wrap = p1.add('checkbox', undefined, 'Best fit: put group 2 under group 1 if the label leaves its shape');
+        wrap.value = true;
+
+        var p2 = w.add('panel', undefined, 'Label 2: every other district (layer "' + LAYER_PREFIX + ' - label 2")');
+        p2.alignChildren = 'left';
+        // Paths with no GEOID (merged ranges) skip the regex and show their whole value.
+        var re2 = row(p2, 'Regex:', '\\d+$', 20);
+        var trim2 = p2.add('checkbox', undefined, 'Trim leading zeros');
+        trim2.value = true;
+
+        var po = w.add('panel', undefined, 'Placement');
+        po.alignChildren = 'left';
+        po.add('statictext', undefined, '"auto" sizes scale with the map\'s width in this document.');
+        var size = row(po, 'Font size, both labels (pt or auto):', String(label_font_size), 6);
+        var prec = row(po, 'Precision (pt or auto):', 'auto', 6);
+        var dot = po.add('checkbox', undefined, 'Also mark each pole with a dot');
+        var dsz = row(po, 'Dot diameter (pt or auto):', 'auto', 6);
+        var exp = po.add('checkbox', undefined, 'Also save an SVG styled with CSS classes, next to the source');
+        exp.value = export_classed_svg;
+        var pngBox = po.add('checkbox', undefined, 'Also save a PNG of the finished map (asks where, suggesting <GEOID>.png)');
+        pngBox.value = export_png;
+        var pngScale = row(po, 'PNG scale (% or auto = ' + png_width_px + ' px wide):', String(png_scale), 6);
+
+        var pa = w.add('panel', undefined, 'Automate');
+        pa.alignChildren = 'left';
+        var autoBox = pa.add('checkbox', undefined, 'Automate: label every entry in the list and save each one, without prompts');
+        autoBox.value = automate;
+        var orow = pa.add('group');
+        orow.add('statictext', undefined, 'Output folder:');
+        var outField = orow.add('edittext', undefined, rememberedOutput());
+        outField.characters = 34;
+        var outBrowse = orow.add('button', undefined, 'Browse...');
+        outBrowse.onClick = function () {
+            var start = new Folder(outField.text || Folder.myDocuments.fsName);
+            var f = start.exists ? start.selectDlg('Choose the output folder') : Folder.selectDialog('Choose the output folder');
+            if (f) outField.text = f.fsName;
+        };
+        pa.add('statictext', undefined, 'With an output folder, the SVG and PNG are saved there instead of next to the source.');
+
+        var b = w.add('group');
+        b.alignment = 'right';
+        b.add('button', undefined, 'Cancel', { name: 'cancel' });
+        b.add('button', undefined, 'OK', { name: 'ok' });
+
+        while (true) {
+            if (w.show() !== 1) return null;
+            var r1, r2;
+            try { r1 = new RegExp(re1.text); r2 = new RegExp(re2.text); }
+            catch (e) { alert('Invalid regex: ' + e.message); continue; }
+            if (!new File(pathField.text).exists) { alert('Choose the SVG file the map came from.'); continue; }
+            var outPath = outField.text.replace(/^\s+|\s+$/g, '');
+            if (outPath && !new Folder(outPath).exists) { alert('The output folder does not exist:\n' + outPath); continue; }
+            if (autoBox.value && !outPath) { alert('Automate needs an output folder: choose one with Browse...'); continue; }
+            if (autoBox.value && !exp.value && !pngBox.value) { alert('Automate saves files: turn on the SVG export, the PNG export, or both.'); continue; }
+            if (autoBox.value && !choices.length) { alert('The SVG has no entries to automate.'); continue; }
+            if (outPath) rememberOutput(new Folder(outPath).fsName);
+            var list = [];
+            for (var ci = 0; ci < choices.length; ci++) list.push({ value: choices[ci].value, statefp: choices[ci].statefp });
+            return {
+                automate: autoBox.value,
+                outputFolder: outPath ? new Folder(outPath).fsName : '',
+                choices: list,
+                svgPath: pathField.text,
+                attr: attrField.text,
+                // the STATEFP entry = no selected district
+                geoid: currentGeoid(),
+                // the state's FIPS code (06): the file name when no district is selected
+                statefp: choices.length ? choices[0].statefp : '',
+                style: styleBox.value,
+                re1: r1, re2: r2,
+                // 'auto' or a number; resolved once the map's size is known.
+                fontSize: autoOr(size.text),
+                trimZeros1: trim1.value,
+                trimZeros2: trim2.value,
+                wrap: wrap.value,
+                precision: autoOr(prec.text),
+                dot: dot.value,
+                dotSize: autoOr(dsz.text),
+                exportSvg: exp.value,
+                exportPng: pngBox.value,
+                pngScale: autoOr(pngScale.text)
+            };
+        }
+
+        // The last output folder chosen, kept in a small file in the user's settings folder.
+        function outputPrefsFile() { return new File(Folder.userData.fsName + '/polylabel-labels-output-folder.txt'); }
+        function rememberedOutput() {
+            if (output_folder) return output_folder;
+            try {
+                var f = outputPrefsFile();
+                if (f.exists && f.open('r')) { var t = f.read(); f.close(); return t.replace(/^\s+|\s+$/g, ''); }
+            } catch (eP) {}
+            return '';
+        }
+        function rememberOutput(path) {
+            try { var f = outputPrefsFile(); f.encoding = 'UTF-8'; if (f.open('w')) { f.write(path); f.close(); } } catch (eP) {}
+        }
+
+        function autoOr(text) {
+            var v = parseFloat(text);
+            return isNaN(v) || v <= 0 ? 'auto' : v;
+        }
+
+        function row(parent, label, value, chars) {
+            var r = parent.add('group');
+            r.add('statictext', undefined, label).preferredSize.width = 160;
+            var e = r.add('edittext', undefined, value);
+            e.characters = chars;
+            return e;
+        }
+    }
+
+    function makeProgress(total) {
+        var w = new Window('palette', 'Polylabel');
+        var bar = w.add('progressbar', undefined, 0, total);
+        bar.preferredSize.width = 300;
+        w.show();
+        return {
+            update: function (i) { bar.value = i; w.update(); },
+            close: function () { w.close(); }
+        };
+    }
+}
+
+// Driver: one interactive run; with Automate ticked, one automated run per entry
+// of the dialog's list (the whole state first, then each GEOID). Each run restores
+// the original art first, so every map starts clean. A log of every run's summary
+// is saved in the output folder.
+(function () {
+    var first = polylabelRun(null);
+    if (!first || !first.automate) return;
+    var o = first.automate, list = o.choices, t0 = new Date().getTime();
+    var lines = [], log = [], bad = 0, done = 0, stopped = '';
+    var cache = { shapes: null };   // the parsed SVG, shared by every run of this batch
+    var srcBase = new File(o.svgPath).name.replace(/\.svg$/i, '');
+
+    var w = new Window('palette', 'Polylabel - Automate');
+    w.alignChildren = 'fill';
+    var info = w.add('statictext', undefined, 'Starting...');
+    info.preferredSize.width = 340;
+    var bar = w.add('progressbar', undefined, 0, list.length);
+    w.show();
+
+    for (var i = 0; i < list.length; i++) {
+        var id = list[i].value !== null ? list[i].value : (o.statefp || list[i].statefp) + ' (whole state)';
+        info.text = 'Labelling ' + (i + 1) + ' of ' + list.length + ': ' + id;
+        bar.value = i;
+        w.update();
+        var run = {};
+        for (var k in o) run[k] = o[k];
+        run.geoid = list[i].value;
+        run.automated = true;
+        run.automate = false;
+        run.cache = cache;
+        var r = null;
+        try { r = polylabelRun(run); }
+        catch (e) {
+            if (e && e.polylabelAbort) { stopped = id + ': ' + e.message; break; }
+            r = { problems: ['error: ' + (e && e.message ? e.message : e) + (e && e.line ? ' (line ' + e.line + ')' : '')], line: '', summary: '' };
+        }
+        done++;
+        if (!r) r = { problems: ['the run stopped early'], line: '', summary: '' };
+        if (r.problems.length) bad++;
+        lines.push(id + ': ' + (r.line || r.problems.join(', ')));
+        log.push('==== ' + id + ' ====\n' + (r.summary || r.problems.join('\n')) + '\n');
+    }
+    bar.value = list.length;
+    w.close();
+
+    var secs = Math.round((new Date().getTime() - t0) / 100) / 10;
+    // Total runtime of the batch (dialogs not included), e.g. "9 min 30 s (570.2 s)".
+    var whole = Math.round(secs);
+    var runtime = 'Total runtime: ' + (whole >= 60 ? Math.floor(whole / 60) + ' min ' + (whole % 60) + ' s (' + secs + ' s)' : secs + ' s') +
+        ' for ' + done + ' of ' + list.length + ' entries' +
+        (done ? ', average ' + Math.round(secs / done * 10) / 10 + ' s each' : '');
+    var logNote = '';
+    try {
+        var lf = new File(o.outputFolder + '/' + srcBase + '_polylabel-log.txt');
+        lf.encoding = 'UTF-8';
+        if (lf.open('w')) {
+            lf.write('Polylabel Automate: ' + o.svgPath + '\n' + new Date().toString() + '\n' + runtime + '\n\n' +
+                lines.join('\n') + (stopped ? '\n\nStopped: ' + stopped : '') + '\n\n' + log.join('\n'));
+            lf.close();
+            logNote = '\nFull summaries: ' + lf.fsName;
+        }
+    } catch (eLog) {}
+
+    var issues = [];
+    for (var j = 0; j < lines.length; j++) if (/; |error|stopped/.test(lines[j])) issues.push(lines[j]);
+    alert('Automate ' + (stopped ? 'stopped' : 'finished') + ': processed ' + done + ' of ' + list.length +
+        ' entries in ' + secs + ' s, saving to\n' + o.outputFolder +
+        (stopped ? '\n\nStopped at ' + stopped : '') +
+        (issues.length ? '\n\n' + issues.length + ' with problems:\n' + issues.slice(0, 15).join('\n') +
+            (issues.length > 15 ? '\n...and ' + (issues.length - 15) + ' more (see the log).' : '')
+            : (stopped ? '' : '\n\nNo problems.')) +
+        logNote +
+        '\n\nThe document now shows the last entry; the next run restores the original art.');
+})();
