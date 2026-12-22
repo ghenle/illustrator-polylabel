@@ -7,7 +7,8 @@
  * pole is found with a port of Mapbox's polylabel
  * (https://github.com/mapbox/polylabel, ISC licence). The setup screen also
  * offers points between the two (Hybrid and Weighted), the middle of the shape's
- * medial axis (its spine), or the pole for every shape.
+ * medial axis, its straight skeleton or its triangulation, or the pole or the
+ * unaltered midpoint for every shape.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -85,15 +86,15 @@
  */
 
 /**
- * A label point: where a shape's label starts, inside the shape.
+ * A label point: where a shape's label starts. It is inside the shape, except that the midpoint
+ * method can put it outside.
  *
  * @typedef {Object} Pole
  * @property {number} x - x
  * @property {number} y - y
- * @property {number} distance - distance to the nearest edge
- * @property {boolean} [replaced] - true if the midpoint was outside the shape or too close to
- *   its edge, so Selective or Hybrid used another point, if Weighted had no clear line, or if the
- *   middle of the medial axis was too close to the edge
+ * @property {number} distance - distance to the nearest edge; negative if outside the shape
+ * @property {boolean} [replaced] - true if the method's first choice was outside the shape or
+ *   too close to its edge (or, for Weighted, its line was), so another point was used
  */
 
 /**
@@ -303,8 +304,8 @@
  * @property {boolean} automate - true to run every entry
  * @property {string} outputFolder - output folder, or ''
  * @property {Choice[]} choices - the district list
- * @property {string} pointMethod - how label points are found: 'selective', 'hybrid',
- *   'weighted', 'medial' or 'pole'
+ * @property {string} pointMethod - how label points are found: the id of an entry in
+ *   LABEL_POINT_METHODS
  * @property {number} pointWeight - Weighted: how far from the midpoint to the pole, 0 to 100
  * @property {boolean} style - colour the map paths
  * @property {RegExp} re1 - label 1 regex
@@ -401,12 +402,17 @@ var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the
 //                has enough room; otherwise the same as 'selective'
 //   'medial'     medial axis: halfway along the district's spine, the longest line down its
 //                centre, or the nearest point of it with enough room
+//   'midpoint'   the geographic midpoint, unaltered: it can be outside a curved district
 //   'pole'       pole of inaccessibility, the point farthest from the district's edges
+//   'skeleton'   straight skeleton: the last place left when every side of the district moves
+//                inwards at the same speed; the pole where that is too close to its edge
+//   'triangles'  constrained Delaunay triangulation: the centre of the largest triangle with
+//                enough room, when the district is divided into triangles between its corners
 var label_point_method = 'selective';
 // (setup screen) Weighted only: how far along the line, in percent. 0 = at the midpoint,
 // 100 = at the pole.
 var weighted_position = 50;
-// Every method except 'pole': the least room a label point needs, as a share of the pole's
+// Every method except 'midpoint' and 'pole': the least room a label point needs, as a share of the pole's
 // distance to the nearest edge. 0.5 = at least half. Higher values leave the midpoint more often; 0 leaves it
 // only when the midpoint is outside.
 var selective_min_clearance = 0.5;
@@ -449,13 +455,17 @@ var automate = false;                      // (setup screen) make and save a map
 // ==== END SETTINGS ====
 
 // ==== POLYLABEL CORE START ====
-// The setup screen's choices for finding label points.
+// The setup screen's choices for finding label points. Those with mix: true combine other
+// methods; the setup screen marks them.
 var LABEL_POINT_METHODS = [
-    { id: 'selective', text: 'Selective', hint: 'The geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
-    { id: 'hybrid', text: 'Hybrid', hint: 'The nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
-    { id: 'weighted', text: 'Weighted', hint: 'Part of the way from the midpoint to the pole of inaccessibility, if the whole line has room.' },
+    { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
+    { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
+    { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the midpoint to the pole of inaccessibility, if the whole line has room.' },
+    { id: 'midpoint', text: 'Geographic midpoint', hint: 'The centre of the district\'s area, unaltered. In a curved district it can be outside the district.' },
+    { id: 'pole', text: 'Pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' },
     { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its centre. Follows curved shapes.' },
-    { id: 'pole', text: 'pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' }
+    { id: 'skeleton', text: 'Straight skeleton', hint: 'The last place left when every side of the district moves inwards at the same speed.' },
+    { id: 'triangles', text: 'Constrained Delaunay triangulation', hint: 'The centre of the largest triangle when the district is divided into triangles between its corners.' }
 ];
 
 /**
@@ -1857,9 +1867,7 @@ function outlineSamples(rings, count) {
     }
     for (k = 0; k < rings.length; k++) {
         if (!lengths[k]) continue;
-        var ring = rings[k], area = 0;
-        for (i = 0, j = ring.length - 1; i < ring.length; j = i++) area += (ring[j][0] - ring[0][0]) * (ring[i][1] - ring[0][1]) - (ring[i][0] - ring[0][0]) * (ring[j][1] - ring[0][1]);
-        if ((area > 0) !== (k === 0)) ring = ring.slice(0).reverse();
+        var ring = orientRing(rings[k], k > 0);
         var n = Math.max(6, Math.round(count * lengths[k] / total)), step = lengths[k] / n, first = out.length;
         var at = 0, done = 0, a = ring[0];
         for (i = 1; i <= ring.length && done < n; i++) {
@@ -2039,6 +2047,364 @@ function medialPoint(rings, pole) {
     return pole;
 }
 
+// ---- Straight skeleton ----
+var SKELETON_CORNERS = 80;   // most corners kept when an outline is simplified first: more is slower
+
+/**
+ * Turns an outline, if needed, so that the inside of its polygon is always on the same side.
+ *
+ * @param {Point[]} ring - the outline
+ * @param {boolean} hole - true if it is a hole
+ * @returns {Point[]} the outline, or a reversed copy
+ */
+function orientRing(ring, hole) {
+    var area = 0;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) area += (ring[j][0] - ring[0][0]) * (ring[i][1] - ring[0][1]) - (ring[i][0] - ring[0][0]) * (ring[j][1] - ring[0][1]);
+    return (area > 0) === !hole ? ring : ring.slice(0).reverse();
+}
+
+/**
+ * Simplifies an outline: leaves out points that are within a set distance of the line joining
+ * the points kept on either side (the Douglas-Peucker method).
+ *
+ * @param {Point[]} ring - the outline
+ * @param {number} tolerance - the distance
+ * @returns {Point[]} the simplified outline
+ */
+function simplifyRing(ring, tolerance) {
+    var n = ring.length, far = 0, farD = -1, i, d, keep = [], out = [];
+    for (i = 1; i < n; i++) {
+        d = Math.pow(ring[i][0] - ring[0][0], 2) + Math.pow(ring[i][1] - ring[0][1], 2);
+        if (d > farD) { farD = d; far = i; }
+    }
+    keep[0] = keep[far] = true;
+    var spans = [[0, far], [far, n]];
+    while (spans.length) {
+        var s = spans.pop(), a = ring[s[0]], b = ring[s[1] % n], best = -1, at = -1;
+        for (i = s[0] + 1; i < s[1]; i++) {
+            d = segDistSq(ring[i][0], ring[i][1], a, b);
+            if (d > best) { best = d; at = i; }
+        }
+        if (at >= 0 && best > tolerance * tolerance) { keep[at] = true; spans.push([s[0], at], [at, s[1]]); }
+    }
+    for (i = 0; i < n; i++) if (keep[i]) out.push(ring[i]);
+    return out;
+}
+
+/**
+ * Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the
+ * outline as every side moves inwards at the same speed; the peak is the last place left when
+ * the outline has shrunk to nothing. It is like the highest point of a roof over the shape.
+ *
+ * The outline is simplified first. If the shape has several polygons, only the largest is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object|null} the peak as { x, y, height }, where height is how far the sides had
+ *   moved; null if it could not be found
+ */
+function skeletonPeak(rings) {
+    var poly = splitPolygons(rings)[0], i, k, nodes = [], peak = null, now = 0;
+    if (!poly || !(poly.area > 0)) return null;
+    var size = Math.sqrt(poly.area), tolerance = size * 0.003, tiny = size * 1e-9, simple, count;
+    do {
+        simple = [];
+        count = 0;
+        for (k = 0; k < poly.rings.length; k++) {
+            var s = simplifyRing(orientRing(poly.rings[k], k > 0), tolerance);
+            if (s.length < 3) continue;
+            simple.push(s);
+            count += s.length;
+        }
+        tolerance *= 1.3;
+    } while (count > SKELETON_CORNERS);
+    // Each node is a corner, and holds the direction of the side that starts there.
+    for (k = 0; k < simple.length; k++) {
+        var first = nodes.length, m = simple[k].length;
+        for (i = 0; i < m; i++) {
+            var a = simple[k][i], b = simple[k][(i + 1) % m], len = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2)) || 1;
+            nodes.push({ x: a[0], y: a[1], dx: (b[0] - a[0]) / len, dy: (b[1] - a[1]) / len });
+        }
+        for (i = 0; i < m; i++) { nodes[first + i].next = nodes[first + (i + 1) % m]; nodes[first + i].prev = nodes[first + (i + m - 1) % m]; }
+    }
+    /**
+     * Takes a corner out of its outline.
+     *
+     * @param {Object} v - the corner
+     */
+    function drop(v) { v.prev.next = v.next; v.next.prev = v.prev; v.gone = true; }
+    /**
+     * Tidies every outline after a change: removes sides that have shrunk to nothing and
+     * outlines that have vanished, then works out how each corner moves.
+     */
+    function tidy() {
+        var i, v, live = [], seen = [];
+        for (i = 0; i < nodes.length; i++) nodes[i].seen = false;
+        for (i = 0; i < nodes.length; i++) {
+            v = nodes[i];
+            if (v.gone || v.seen) continue;
+            var start, n, u = v, changed, round, ended = false;
+            do { u.seen = true; u = u.next; } while (u !== v);
+            do {
+                changed = false;
+                for (n = 1, u = v; u.next !== v; n++) {
+                    var w = u.next;
+                    if (Math.abs(w.x - u.x) > tiny || Math.abs(w.y - u.y) > tiny) { u = w; continue; }
+                    u.dx = w.dx; u.dy = w.dy;      // this side is gone: the next one starts here
+                    drop(w);
+                    n--;
+                }
+                if (n > 1 && Math.abs(v.x - u.x) <= tiny && Math.abs(v.y - u.y) <= tiny) {
+                    u.dx = v.dx; u.dy = v.dy;
+                    drop(v);
+                    v = u;
+                    n--;
+                }
+                // Flat now? Then it has vanished into a line: end at the middle of that line.
+                var area = 0, around = 0, sharp = v, least = 2;
+                start = u = v;
+                do {
+                    area += (u.x - v.x) * (u.next.y - v.y) - (u.next.x - v.x) * (u.y - v.y);
+                    around += Math.sqrt(Math.pow(u.next.x - u.x, 2) + Math.pow(u.next.y - u.y, 2));
+                    round = u.prev.dx * u.dx + u.prev.dy * u.dy;
+                    if (round < least) { least = round; sharp = u; }
+                    u = u.next;
+                } while (u !== start);
+                if (n < 3 || Math.abs(area) < size * size * 1e-9) {
+                    var left = around / 4, step;
+                    for (u = sharp; ; u = u.next) {
+                        step = Math.sqrt(Math.pow(u.next.x - u.x, 2) + Math.pow(u.next.y - u.y, 2));
+                        if (step >= left || u.next === sharp) break;
+                        left -= step;
+                    }
+                    step = step ? Math.min(1, left / step) : 0;
+                    peak = { x: u.x + (u.next.x - u.x) * step, y: u.y + (u.next.y - u.y) * step, height: now };
+                    u = start;
+                    do { u.gone = true; u = u.next; } while (u !== start);
+                    ended = true;
+                } else if (least < -1 + 1e-9) {    // folded back on itself: cut the spike off
+                    var p = sharp.prev, after = sharp.next;
+                    if (Math.pow(sharp.x - p.x, 2) + Math.pow(sharp.y - p.y, 2) < Math.pow(after.x - sharp.x, 2) + Math.pow(after.y - sharp.y, 2)) { p.dx = sharp.dx; p.dy = sharp.dy; }
+                    drop(sharp);
+                    v = p;
+                    changed = true;
+                }
+            } while (changed);
+            if (ended) continue;
+            do {
+                var q = u.prev, share = 1 + q.dx * u.dx + q.dy * u.dy;
+                u.wx = -(q.dy + u.dy) / share;
+                u.wy = (q.dx + u.dx) / share;
+                u.inward = q.dx * u.dy - q.dy * u.dx < -1e-12;
+                live.push(u);
+                u = u.next;
+            } while (u !== start);
+        }
+        nodes = live;
+    }
+    tidy();
+    for (var guard = 0; nodes.length && guard < 1000; guard++) {
+        // What happens next: a side shrinks to nothing, or an inward corner meets another side.
+        var soon = Infinity, hit = null, side = null, t;
+        for (i = 0; i < nodes.length; i++) {
+            var v = nodes[i], u = v.next;
+            v.length = (u.x - v.x) * v.dx + (u.y - v.y) * v.dy;
+            v.grow = (u.wx - v.wx) * v.dx + (u.wy - v.wy) * v.dy;
+            if (v.grow < -1e-12) { t = Math.max(0, -v.length / v.grow); if (t < soon) soon = t; }
+        }
+        for (i = 0; i < nodes.length; i++) {
+            var c = nodes[i];
+            if (!c.inward) continue;
+            for (k = 0; k < nodes.length; k++) {
+                var e = nodes[k], rate = c.wy * e.dx - c.wx * e.dy - 1;
+                if (rate > -1e-12) continue;
+                var away = (c.y - e.y) * e.dx - (c.x - e.x) * e.dy;
+                if (away < -tiny || (t = Math.max(0, away) / -rate) >= soon || e === c || e === c.prev) continue;
+                var along = (c.x - e.x + (c.wx - e.wx) * t) * e.dx + (c.y - e.y + (c.wy - e.wy) * t) * e.dy;
+                if (along < -tiny || along > e.length + e.grow * t + tiny) continue;
+                soon = t; hit = c; side = e;
+            }
+        }
+        if (soon === Infinity) break;
+        now += soon;
+        for (i = 0; i < nodes.length; i++) { nodes[i].x += nodes[i].wx * soon; nodes[i].y += nodes[i].wy * soon; }
+        if (hit) {
+            // The corner cuts the side in two, which splits the outline (or joins a hole to it).
+            var twin = { x: hit.x, y: hit.y, dx: hit.dx, dy: hit.dy, next: hit.next, prev: side }, end = side.next;
+            hit.next.prev = twin;
+            hit.dx = side.dx; hit.dy = side.dy;
+            hit.next = end;
+            end.prev = hit;
+            side.next = twin;
+            nodes.push(twin);
+        }
+        tidy();
+    }
+    return peak;
+}
+
+/**
+ * Finds a shape's straight skeleton point: the peak of its straight skeleton. If that is too
+ * close to the shape's edge (see selective_min_clearance), the pole of inaccessibility is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the point, with replaced = true if it is the pole instead
+ */
+function skeletonPoint(rings, pole) {
+    var peak = skeletonPeak(rings), d = peak ? pointToPolygonDist(peak.x, peak.y, labelledRings(rings)) : -1;
+    if (d > 0 && d >= selective_min_clearance * pole.distance) return { x: peak.x, y: peak.y, distance: d };
+    pole.replaced = true;
+    return pole;
+}
+
+// ---- Constrained Delaunay triangulation ----
+
+/**
+ * Divides a shape into triangles that use only its own corners and never cross its outline,
+ * and are otherwise as close to even-sided as possible (a constrained Delaunay triangulation).
+ * If the shape has several polygons, only the largest is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object[]} the triangles inside the shape as { x, y, area }: the centre and area of each
+ */
+function shapeTriangles(rings) {
+    var poly = splitPolygons(rings)[0], pts = [], sides = [], i, k, out = [];
+    if (!poly || !(poly.area > 0)) return out;
+    var size = Math.sqrt(poly.area), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (k = 0; k < poly.rings.length; k++) {
+        var ring = orientRing(poly.rings[k], k > 0), first = pts.length, last = null;
+        for (i = 0; i < ring.length; i++) {
+            var x = ring[i][0], y = ring[i][1];
+            // Points almost on top of each other count as one: rounding can leave an outline's
+            // last point just past its first, which would make the outline cross itself.
+            if (last && Math.abs(last[0] - x) + Math.abs(last[1] - y) < size * 1e-4 ||
+                i && i === ring.length - 1 && Math.abs(ring[0][0] - x) + Math.abs(ring[0][1] - y) < size * 1e-4) continue;
+            last = ring[i];
+            // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
+            pts.push({ x: x + size * 1e-7 * Math.sin(pts.length * 12.9898), y: y + size * 1e-7 * Math.sin(pts.length * 78.233) });
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+        for (i = first; i < pts.length; i++) sides.push([i, i + 1 < pts.length ? i + 1 : first]);
+    }
+    // Four points well outside, so that every side of the shape has triangles on both sides.
+    var w = x1 - x0, h = y1 - y0, near = [], fixed = {};
+    pts.push({ x: x0 - w, y: y0 - h * 1.1 }, { x: x1 + w * 1.1, y: y0 - h }, { x: x1 + w, y: y1 + h * 1.2 }, { x: x0 - w * 1.2, y: y1 + h });
+    /**
+     * Tells which side of a line a point is on.
+     *
+     * @param {number} a - index of the line's first point
+     * @param {number} b - index of its second point
+     * @param {number} c - index of the point
+     * @returns {number} above 0 if c is on the inner side of a to b, below 0 if on the other
+     */
+    function turn(a, b, c) {
+        return (pts[b].x - pts[a].x) * (pts[c].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[c].x - pts[a].x);
+    }
+    /**
+     * Swaps the shared side of two triangles for the other diagonal of the four-sided figure
+     * they make.
+     *
+     * @param {number} a - index of one end of the shared side
+     * @param {number} b - index of its other end
+     * @param {number} c - index of the third point of the triangle on one side
+     * @param {number} d - index of the third point of the triangle on the other side
+     */
+    function flip(a, b, c, d) {
+        delete near[a][b];
+        delete near[b][a];
+        near[a][d] = c; near[d][c] = a; near[c][a] = d;
+        near[d][b] = c; near[b][c] = d; near[c][d] = b;
+    }
+    // near[a][b] is the third point of the triangle on the inner side of the line a to b.
+    for (i = 0; i < pts.length; i++) near.push({});
+    var tris = delaunayTriangles(pts);
+    for (i = 0; i < tris.length; i++) {
+        var v = tris[i].v, a = v[0], b = v[1], c = v[2];
+        if (turn(a, b, c) < 0) { b = v[2]; c = v[1]; }
+        near[a][b] = c; near[b][c] = a; near[c][a] = b;
+    }
+    // Put in any side of the outline that is missing, by flipping the lines that cross it.
+    for (k = 0; k < sides.length; k++) {
+        a = sides[k][0]; b = sides[k][1];
+        fixed[a + '_' + b] = fixed[b + '_' + a] = true;
+        if (near[a][b] !== undefined || near[b][a] !== undefined) continue;
+        var crossing = [], p = -1, q = -1, z, d;
+        for (var key in near[a]) {
+            if (!near[a].hasOwnProperty(key)) continue;
+            p = +key; q = near[a][key];
+            if (turn(a, b, p) <= 0 && turn(a, b, q) > 0 && turn(p, q, b) <= 0) break;
+            p = -1;
+        }
+        for (i = 0; p >= 0 && i < pts.length; i++) {
+            crossing.push([p, q]);
+            z = near[q][p];
+            if (z === undefined || z === b) break;
+            if (turn(a, b, z) > 0) q = z; else p = z;
+        }
+        for (i = crossing.length * crossing.length * 10 + 50; crossing.length && i > 0; i--) {
+            var line = crossing.shift();
+            p = line[0]; q = line[1]; c = near[p][q]; d = near[q][p];
+            if (c === undefined || d === undefined) continue;
+            if (!(turn(c, d, p) * turn(c, d, q) < 0)) { crossing.push(line); continue; }
+            flip(p, q, c, d);
+            if (c !== a && c !== b && d !== a && d !== b && (turn(a, b, c) > 0) !== (turn(a, b, d) > 0)) crossing.push([c, d]);
+        }
+    }
+    // Even the triangles out again, leaving the outline alone.
+    var todo = [];
+    for (i = 0; i < pts.length; i++) for (var o in near[i]) if (near[i].hasOwnProperty(o) && i < +o) todo.push([i, +o]);
+    for (i = pts.length * 60; todo.length && i > 0; i--) {
+        var l = todo.pop();
+        p = l[0]; q = l[1]; c = near[p][q]; d = near[q][p];
+        if (c === undefined || d === undefined || fixed[p + '_' + q]) continue;
+        // Is d inside the circle through p, q and c?
+        var D = pts[d], px = pts[p].x - D.x, py = pts[p].y - D.y, qx = pts[q].x - D.x, qy = pts[q].y - D.y, cx = pts[c].x - D.x, cy = pts[c].y - D.y;
+        var pl = px * px + py * py, ql = qx * qx + qy * qy, cl = cx * cx + cy * cy;
+        if (px * (qy * cl - ql * cy) - py * (qx * cl - ql * cx) + pl * (qx * cy - qy * cx) <= size * size * size * size * 1e-14) continue;
+        if (!(turn(c, d, p) * turn(c, d, q) < 0)) continue;
+        flip(p, q, c, d);
+        todo.push([p, d], [d, q], [q, c], [c, p]);
+    }
+    // The triangles inside are those that can be reached from the outline without crossing it.
+    var seen = {}, open = sides.slice(0);
+    while (open.length) {
+        var from = open.pop();
+        a = from[0]; b = from[1]; c = near[a][b];
+        if (c === undefined || seen[a + '_' + b]) continue;
+        seen[a + '_' + b] = seen[b + '_' + c] = seen[c + '_' + a] = true;
+        out.push({ x: (pts[a].x + pts[b].x + pts[c].x) / 3, y: (pts[a].y + pts[b].y + pts[c].y) / 3, area: turn(a, b, c) / 2 });
+        if (!fixed[b + '_' + c]) open.push([c, b]);
+        if (!fixed[c + '_' + a]) open.push([a, c]);
+    }
+    return out;
+}
+
+/**
+ * Finds a shape's triangulation point: the centre of the largest triangle in its constrained
+ * Delaunay triangulation. If that is too close to the shape's edge (see
+ * selective_min_clearance), the next largest with enough room is used, or failing that the
+ * pole of inaccessibility.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the point, with replaced = true if it isn't in the largest triangle
+ */
+function trianglePoint(rings, pole) {
+    var tris = shapeTriangles(rings), used = labelledRings(rings);
+    tris.sort(function (a, b) { return b.area - a.area; });
+    for (var i = 0; i < tris.length; i++) {
+        var d = pointToPolygonDist(tris[i].x, tris[i].y, used);
+        if (d > 0 && d >= selective_min_clearance * pole.distance) {
+            var point = { x: tris[i].x, y: tris[i].y, distance: d };
+            if (i) point.replaced = true;
+            return point;
+        }
+    }
+    pole.replaced = true;
+    return pole;
+}
+
 /**
  * Finds a shape's label point with the chosen method, using only its largest polygon when
  * prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole
@@ -2047,17 +2413,24 @@ function medialPoint(rings, pole) {
  * midpoint on the line between the two instead (see pointTowardsPole). The weighted method uses
  * a point part of the way along that line, or the selective method's choice if any of the line
  * is unsuitable (see pointAlongLine). The medial method uses the middle of the shape's medial
- * axis (see medialPoint).
+ * axis (see medialPoint), the skeleton method the peak of its straight skeleton (see
+ * skeletonPoint) and the triangles method the largest triangle of its constrained Delaunay
+ * triangulation (see trianglePoint). The midpoint method uses the midpoint as it is, even if it
+ * is outside the shape.
  *
  * @param {Rings} rings - the shape's outlines
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted' or 'medial'
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted', 'midpoint',
+ *   'medial', 'skeleton' or 'triangles'
  * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
- * @returns {Pole} the label point, with replaced = true if the midpoint (or, for weighted, the
- *   line, or, for medial, the middle of the axis) was unsuitable
+ * @returns {Pole} the label point, with replaced = true if the method's first choice
+ *   was unsuitable, so another point was used
  */
 function labelPole(rings, precision, method, weight) {
+    if (method === 'midpoint') return shapeMidpoint(rings) || labelPole(rings, precision);
     if (method === 'medial') return medialPoint(rings, labelPole(rings, precision));
+    if (method === 'skeleton') return skeletonPoint(rings, labelPole(rings, precision));
+    if (method === 'triangles') return trianglePoint(rings, labelPole(rings, precision));
     if (method === 'selective' || method === 'hybrid' || method === 'weighted') {
         var mid = shapeMidpoint(rings), inside = !!mid && mid.distance > 0;
         var pole = labelPole(rings, precision);
@@ -2083,7 +2456,8 @@ function labelPole(rings, precision, method, weight) {
  * @param {Shape} shape - the shape that keeps the result
  * @param {Rings} rings - the outlines to use
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted' or 'medial'
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted', 'midpoint',
+ *   'medial', 'skeleton' or 'triangles'
  * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
  * @returns {Pole} the label point
  */
@@ -2336,7 +2710,8 @@ function resolveLabelsOnce(items, o, order) {
             }
             return false;
         }
-        if (!covered(it.x, it.y)) pts.push([it.x, it.y, 0]);
+        // The unaltered midpoint can be outside the district; a leader has to reach the district.
+        if (!covered(it.x, it.y) && insideRings(it.x, it.y, it.rings)) pts.push([it.x, it.y, 0]);
         for (var gx = 0; gx <= n; gx++) for (var gy = 0; gy <= n; gy++) {
             var px = bx0 + gx * (bx1 - bx0) / n, py = by0 + gy * (by1 - by0) / n;
             if (covered(px, py) || !insideRings(px, py, it.rings)) continue;
@@ -3185,7 +3560,7 @@ function matchShape(gb, shapeBounds, tol) {
     /**
      * Gets a label point method's name, for the summary.
      *
-     * @param {string} id - 'selective', 'hybrid', 'weighted', 'medial' or 'pole'
+     * @param {string} id - the method's id in LABEL_POINT_METHODS
      * @returns {string} its name in the setup screen
      */
     function pointMethodText(id) {
@@ -3346,7 +3721,7 @@ function matchShape(gb, shapeBounds, tol) {
         try { poles[ps] = shapePole(shapes[ps], shapeRings[ps], opts.precision / scale, opts.pointMethod, opts.pointWeight); } catch (ePole) {}
     }
     var poleReplaced = 0;
-    for (var pr = 0; pr < poles.length; pr++) if (poles[pr] && poles[pr].replaced) poleReplaced++;
+    for (var pr = 0; pr < poles.length; pr++) if (poles[pr] && (poles[pr].replaced || poles[pr].distance < 0)) poleReplaced++;
     markTime('label points');
 
     // An automated batch has its own progress window.
@@ -3658,6 +4033,9 @@ function matchShape(gb, shapeBounds, tol) {
         '\nLabel points: ' + pointMethodText(opts.pointMethod) + (opts.pointMethod === 'weighted' ? ', ' + opts.pointWeight + '%' : '') + '.' +
         (poleReplaced && opts.pointMethod === 'weighted' ? ' ' + poleReplaced + ' shape(s) had no clear line from the midpoint to the pole of inaccessibility, so Selective\'s choice was used there.' :
             poleReplaced && opts.pointMethod === 'medial' ? ' ' + poleReplaced + ' shape(s) had too little room halfway along the medial axis, so the nearest roomier point was used there.' :
+            poleReplaced && opts.pointMethod === 'midpoint' ? ' ' + poleReplaced + ' midpoint(s) are outside their shape and were left there.' :
+            poleReplaced && opts.pointMethod === 'skeleton' ? ' ' + poleReplaced + ' shape(s) had too little room at the peak of the straight skeleton, so the pole of inaccessibility was used there.' :
+            poleReplaced && opts.pointMethod === 'triangles' ? ' ' + poleReplaced + ' shape(s) had too little room in their largest triangle, so the next largest with enough room was used there.' :
             poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
             (opts.pointMethod === 'hybrid' ? 'a point towards the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
@@ -4585,11 +4963,12 @@ function matchShape(gb, shapeBounds, tol) {
         var pointRow = po.add('group');
         pointRow.add('statictext', undefined, 'Label point:').preferredSize.width = 230;
         var pointList = pointRow.add('dropdownlist', undefined, []);
-        pointList.preferredSize.width = 200;
-        pointList.helpTip = 'Where each label starts. Labels that would overlap are then moved apart.';
+        pointList.preferredSize.width = 270;
+        pointList.helpTip = 'Where each label starts. Labels that would overlap are then moved apart. Entries marked (mix) combine other methods.';
         var pointPick = 0;
         for (var pm = 0; pm < LABEL_POINT_METHODS.length; pm++) {
-            pointList.add('item', LABEL_POINT_METHODS[pm].text);
+            // List entries can't be given a text colour, so mixed methods are marked in words.
+            pointList.add('item', LABEL_POINT_METHODS[pm].text + (LABEL_POINT_METHODS[pm].mix ? ' (mix)' : ''));
             if (LABEL_POINT_METHODS[pm].id === label_point_method) pointPick = pm;
         }
         pointList.selection = pointPick;
@@ -4598,7 +4977,13 @@ function matchShape(gb, shapeBounds, tol) {
         weightField.characters = 5;
         weightField.helpTip = 'Weighted only: how far to slide the label point. 0 = at the geographic midpoint, 100 = at the pole of inaccessibility.';
         var pointHint = po.add('statictext', undefined, '');
-        pointHint.preferredSize.width = 560;
+        pointHint.preferredSize.width = 640;
+        // The description is blue for mixed methods. Left in the usual colour if this fails.
+        var plainPen = null, mixPen = null;
+        try {
+            plainPen = pointHint.graphics.foregroundColor;
+            mixPen = pointHint.graphics.newPen(pointHint.graphics.PenType.SOLID_COLOR, [0.2, 0.55, 0.95, 1], 1);
+        } catch (ePen) { mixPen = null; }
         var size = row(po, 'Label font size (pt or auto):', String(label_font_size), 6,
             'The size of both labels. A label may be made slightly smaller to fit.');
         var prec = row(po, 'Label point precision (pt or auto):', 'auto', 6,
@@ -4650,6 +5035,7 @@ function matchShape(gb, shapeBounds, tol) {
         function syncFields() {
             var chosen = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick];
             pointHint.text = chosen.hint;
+            if (mixPen && plainPen) try { pointHint.graphics.foregroundColor = chosen.mix ? mixPen : plainPen; } catch (eColour) {}
             weightField.enabled = chosen.id === 'weighted';
             dsz.enabled = !!dot.value;
             pngScale.enabled = !!pngBox.value;
