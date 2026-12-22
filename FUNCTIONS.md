@@ -158,7 +158,7 @@ A label point: where a shape's label starts, inside the shape.
 - `x` (number): x
 - `y` (number): y
 - `distance` (number): distance to the nearest edge
-- `replaced` (boolean, optional): true if the pole of inaccessibility was used instead of a midpoint that was outside the shape or, with Selective, too close to an edge
+- `replaced` (boolean, optional): true if Selective used the pole of inaccessibility because the midpoint was outside the shape or too close to its edge
 
 ### Type: `Cell`
 
@@ -350,7 +350,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `automate` (boolean): true to run every entry
 - `outputFolder` (string): output folder, or ''
 - `choices` (Choice[]): the district list
-- `pointMethod` (string): how label points are found: 'pole', 'midpoint' or 'selective'
+- `pointMethod` (string): how label points are found: 'selective' or 'pole'
 - `style` (boolean): colour the map paths
 - `re1` (RegExp): label 1 regex
 - `re2` (RegExp): label 2 regex
@@ -861,11 +861,11 @@ Finds a shape's geographic midpoint: the centre of its area on the map, its bala
 
 ### `labelPole(rings, precision, method)`
 
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. A geographic midpoint that lies outside the shape is replaced by the pole of inaccessibility, so a label never starts off its own district. The selective method also replaces a midpoint that is too close to an edge (see `selective_min_clearance`).
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`).
 
 - `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default), 'midpoint' or 'selective'
+- `method` (string, optional): 'pole' (the default here) or 'selective'
 - **Returns** (Pole): the label point, with replaced = true if the pole was used instead of the midpoint
 
 ### `shapePole(shape, rings, precision, method)`
@@ -875,7 +875,7 @@ Finds a shape's label point once and remembers it, so an automated batch doesn't
 - `shape` (Shape): the shape that keeps the result
 - `rings` (Rings): the outlines to use
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default), 'midpoint' or 'selective'
+- `method` (string, optional): 'pole' (the default here) or 'selective'
 - **Returns** (Pole): the label point
 
 ### `insideRings(x, y, rings)`
@@ -1235,7 +1235,7 @@ Converts an SVG point to a point in the document.
 
 Gets a label point method's name, for the summary.
 
-- `id` (string): 'pole', 'midpoint' or 'selective'
+- `id` (string): 'selective' or 'pole'
 - **Returns** (string): its name in the setup screen
 
 ### `isSelected(shape)`
