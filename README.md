@@ -43,7 +43,7 @@ Every function is documented above its code and in the [function reference](FUNC
 3. Pick a district from the list. The first entry, the state's FIPS code, labels the whole state with no district selected.
 4. Click OK.
 
-To list the script under **File > Scripts**, copy it to Illustrator's `Presets\en_US\Scripts` folder and restart Illustrator. Copy it there again after each update.
+To list the script under **File > Scripts**, copy it to Illustrator's `Presets\en_US\Scripts` folder and restart Illustrator. Copy it there again after each update. To run it from the Actions panel or a function key, see [Adding a script as an action](ILLUSTRATOR.md).
 
 Each run first restores the original art, so you can run the script repeatedly on the same document.
 
