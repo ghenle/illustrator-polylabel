@@ -4,7 +4,8 @@
  * Labels each shape of a Census SVG at its "pole of inaccessibility" (the point
  * inside the shape farthest from its edges), using a port of Mapbox's polylabel
  * (https://github.com/mapbox/polylabel, ISC licence), or at its geographic
- * midpoint (the centre of its area). The setup screen offers both.
+ * midpoint (the centre of its area), or at whichever suits each shape. The setup
+ * screen offers all three.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -87,8 +88,8 @@
  * @property {number} x - x
  * @property {number} y - y
  * @property {number} distance - distance to the nearest edge
- * @property {boolean} [replaced] - true if a midpoint fell outside the shape and the pole of
- *   inaccessibility was used instead
+ * @property {boolean} [replaced] - true if the pole of inaccessibility was used instead of a
+ *   midpoint that was outside the shape or, with Selective, too close to an edge
  */
 
 /**
@@ -298,7 +299,8 @@
  * @property {boolean} automate - true to run every entry
  * @property {string} outputFolder - output folder, or ''
  * @property {Choice[]} choices - the district list
- * @property {string} pointMethod - how label points are found: 'pole' or 'midpoint'
+ * @property {string} pointMethod - how label points are found: 'pole', 'midpoint' or
+ *   'selective'
  * @property {boolean} style - colour the map paths
  * @property {RegExp} re1 - label 1 regex
  * @property {RegExp} re2 - label 2 regex
@@ -427,9 +429,14 @@ var wrap_range_labels = true;
 // "range-28-39-41-47"): the item name in Illustrator, a class in the CSS export.
 var prefer_largest_polygon = true;   // a shape in several pieces is labelled at the label point of its largest piece
 // How each shape's label point is found: 'pole' (pole of inaccessibility, the point
-// farthest from the edges) or 'midpoint' (geographic midpoint, the centre of the area).
+// farthest from the edges), 'midpoint' (geographic midpoint, the centre of the area) or
+// 'selective' (the midpoint, or the pole where the midpoint is outside or near an edge).
 // This sets which one the setup screen's "Label point" list starts on.
 var label_point_method = 'pole';
+// Selective: the least room a midpoint needs, as a share of the pole's distance to the
+// nearest edge. 0.5 = at least half as far from the edge as the pole. Higher values use
+// the pole more often; 0 uses it only when the midpoint is outside.
+var selective_min_clearance = 0.5;
 var shift_overlapping_labels = true;
 var label_gap = 0.15;              // clear space between labels, as a fraction of the font size
 var label_shrink_max = 0.07;       // max label shrink: a label may be set up to this much smaller (0.07 = 7%) to separate it or fit its path
@@ -451,7 +458,8 @@ var statefp_attribute = 'fme:STATEFP';
 // The setup screen's choices for finding label points.
 var LABEL_POINT_METHODS = [
     { id: 'pole', text: 'pole of inaccessibility' },
-    { id: 'midpoint', text: 'geographic midpoint' }
+    { id: 'midpoint', text: 'geographic midpoint' },
+    { id: 'selective', text: 'Selective' }
 ];
 
 /**
@@ -1757,18 +1765,21 @@ function shapeMidpoint(rings) {
 /**
  * Finds a shape's label point with the chosen method, using only its largest polygon when
  * prefer_largest_polygon is on. A geographic midpoint that lies outside the shape is replaced
- * by the pole of inaccessibility, so a label never starts off its own district.
+ * by the pole of inaccessibility, so a label never starts off its own district. The selective
+ * method also replaces a midpoint that is too close to an edge (see selective_min_clearance).
  *
  * @param {Rings} rings - the shape's outlines
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole' or 'midpoint' (see LABEL_POINT_METHODS)
- * @returns {Pole} the label point, with replaced = true if the midpoint was outside the shape
+ * @param {string} [method='pole'] - 'pole', 'midpoint' or 'selective'
+ * @returns {Pole} the label point, with replaced = true if the pole was used instead of the
+ *   midpoint
  */
 function labelPole(rings, precision, method) {
-    if (method === 'midpoint') {
-        var mid = shapeMidpoint(rings);
-        if (mid && mid.distance > 0) return mid;
+    if (method === 'midpoint' || method === 'selective') {
+        var mid = shapeMidpoint(rings), inside = !!mid && mid.distance > 0;
+        if (inside && method === 'midpoint') return mid;
         var pole = labelPole(rings, precision);
+        if (inside && mid.distance >= selective_min_clearance * pole.distance) return mid;
         pole.replaced = true;
         return pole;
     }
@@ -1786,7 +1797,7 @@ function labelPole(rings, precision, method) {
  * @param {Shape} shape - the shape that keeps the result
  * @param {Rings} rings - the outlines to use
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole' or 'midpoint' (see LABEL_POINT_METHODS)
+ * @param {string} [method='pole'] - 'pole', 'midpoint' or 'selective'
  * @returns {Pole} the label point
  */
 function shapePole(shape, rings, precision, method) {
@@ -2887,7 +2898,7 @@ function matchShape(gb, shapeBounds, tol) {
     /**
      * Gets a label point method's name, for the summary.
      *
-     * @param {string} id - 'pole' or 'midpoint'
+     * @param {string} id - 'pole', 'midpoint' or 'selective'
      * @returns {string} its name in the setup screen
      */
     function pointMethodText(id) {
@@ -3358,7 +3369,8 @@ function matchShape(gb, shapeBounds, tol) {
         (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + opts.geoidAttr + ' = "' + opts.geoid + '", so nothing got label 1.') +
         copyNote +
         '\nLabel points: ' + pointMethodText(opts.pointMethod) + '.' +
-        (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape, so the pole of inaccessibility was used there.' : '') +
+        (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape' +
+            (opts.pointMethod === 'selective' ? ' or too close to its edge' : '') + ', so the pole of inaccessibility was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line,' : 'within its district') +

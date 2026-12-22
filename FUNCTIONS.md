@@ -5,7 +5,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 **Terms used below**
 
 - **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
-- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges) or its geographic midpoint (the centre of its area). Names in the code call either one the pole.
+- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges) or its geographic midpoint (the centre of its area), depending on the method chosen. Names in the code call either one the pole.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
 - **Leader:** a line joining a moved label to its district.
@@ -158,7 +158,7 @@ A label point: where a shape's label starts, inside the shape.
 - `x` (number): x
 - `y` (number): y
 - `distance` (number): distance to the nearest edge
-- `replaced` (boolean, optional): true if a midpoint fell outside the shape and the pole of inaccessibility was used instead
+- `replaced` (boolean, optional): true if the pole of inaccessibility was used instead of a midpoint that was outside the shape or, with Selective, too close to an edge
 
 ### Type: `Cell`
 
@@ -350,7 +350,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `automate` (boolean): true to run every entry
 - `outputFolder` (string): output folder, or ''
 - `choices` (Choice[]): the district list
-- `pointMethod` (string): how label points are found: 'pole' or 'midpoint'
+- `pointMethod` (string): how label points are found: 'pole', 'midpoint' or 'selective'
 - `style` (boolean): colour the map paths
 - `re1` (RegExp): label 1 regex
 - `re2` (RegExp): label 2 regex
@@ -861,12 +861,12 @@ Finds a shape's geographic midpoint: the centre of its area on the map, its bala
 
 ### `labelPole(rings, precision, method)`
 
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. A geographic midpoint that lies outside the shape is replaced by the pole of inaccessibility, so a label never starts off its own district.
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. A geographic midpoint that lies outside the shape is replaced by the pole of inaccessibility, so a label never starts off its own district. The selective method also replaces a midpoint that is too close to an edge (see `selective_min_clearance`).
 
 - `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default) or 'midpoint'
-- **Returns** (Pole): the label point, with replaced = true if the midpoint was outside the shape
+- `method` (string, optional): 'pole' (the default), 'midpoint' or 'selective'
+- **Returns** (Pole): the label point, with replaced = true if the pole was used instead of the midpoint
 
 ### `shapePole(shape, rings, precision, method)`
 
@@ -875,7 +875,7 @@ Finds a shape's label point once and remembers it, so an automated batch doesn't
 - `shape` (Shape): the shape that keeps the result
 - `rings` (Rings): the outlines to use
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default) or 'midpoint'
+- `method` (string, optional): 'pole' (the default), 'midpoint' or 'selective'
 - **Returns** (Pole): the label point
 
 ### `insideRings(x, y, rings)`
@@ -1235,7 +1235,7 @@ Converts an SVG point to a point in the document.
 
 Gets a label point method's name, for the summary.
 
-- `id` (string): 'pole' or 'midpoint'
+- `id` (string): 'pole', 'midpoint' or 'selective'
 - **Returns** (string): its name in the setup screen
 
 ### `isSelected(shape)`
