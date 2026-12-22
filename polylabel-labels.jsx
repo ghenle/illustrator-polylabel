@@ -26,8 +26,8 @@
 //   One group of paths: every path is a district; no range shapes.
 //   Two groups (combined): the group whose id ends "with_range" is the map and may
 //   hold range shapes. The other group (every district) is hidden. If the selected
-//   GEOID is not on the map, its path is copied from the hidden group onto the map,
-//   visible and on top, and its number is dropped from the range label:
+//   GEOID is not on the map, a dot marks it (placed using its path in the hidden
+//   group) and its number is dropped from the range label:
 //   "28-39, 41-47" with 0642 selected -> "28-39, 41, 43-47".
 //
 // Use:
@@ -85,8 +85,8 @@ var range_group_suffix = 'with_range';
 
 // Text: one size for both labels; label 1 in the bold style of the document's
 // text font (falls back to Myriad Pro Bold, then Arial Bold).
-// 'auto' scales with the map's width in the document: 1.25% of it (7.5 pt on a
-// 600 pt map, ~85 pt on a 6800 pt map). A number is a fixed size in points.
+// 'auto' scales with the map's width in the document: 2.125% of it (12.75 pt on a
+// 600 pt map, ~145 pt on a 6800 pt map). A number is a fixed size in points.
 var label_font_size = 'auto';
 var label_1_bold = true;
 
@@ -163,32 +163,65 @@ function polylabel(rings, precision) {
     var width = maxX - minX, height = maxY - minY;
     if (!(width > 0) || !(height > 0)) return { x: minX, y: minY, distance: 0 };
 
-    var cellSize = Math.max(precision, Math.min(width, height));
-    var h = cellSize / 2;
-    var queue = new MaxHeap();
-    for (var x = minX; x < maxX; x += cellSize) {
-        for (var y = minY; y < maxY; y += cellSize) {
-            queue.push(makeCell(x + h, y + h, h, rings));
-        }
+    // Every edge as ax, ay, bx, by in one flat array: quicker to scan than rings.
+    var segs = [];
+    for (r = 0; r < rings.length; r++) {
+        var ring = rings[r];
+        for (i = 0, p = ring.length - 1; i < ring.length; p = i++) segs.push(ring[i][0], ring[i][1], ring[p][0], ring[p][1]);
     }
 
     var best = centroidCell(rings);
     var bboxCell = makeCell(minX + width / 2, minY + height / 2, 0, rings);
     if (bboxCell.d > best.d) best = bboxCell;
 
+    var cellSize = Math.max(precision, Math.min(width, height));
+    var h = cellSize / 2;
+    var queue = new MaxHeap();
+    for (var x = minX; x < maxX; x += cellSize) {
+        for (var y = minY; y < maxY; y += cellSize) addCell(x + h, y + h, h, 0);
+    }
+
     while (queue.size() > 0) {
         var cell = queue.pop();
         if (cell.d > best.d) best = cell;
         if (cell.max - best.d <= precision) continue;
         h = cell.h / 2;
-        queue.push(makeCell(cell.x - h, cell.y - h, h, rings));
-        queue.push(makeCell(cell.x + h, cell.y - h, h, rings));
-        queue.push(makeCell(cell.x - h, cell.y + h, h, rings));
-        queue.push(makeCell(cell.x + h, cell.y + h, h, rings));
+        addCell(cell.x - h, cell.y - h, h, cell.near);
+        addCell(cell.x + h, cell.y - h, h, cell.near);
+        addCell(cell.x - h, cell.y + h, h, cell.near);
+        addCell(cell.x + h, cell.y + h, h, cell.near);
     }
     return { x: best.x, y: best.y, distance: best.d };
-}
 
+    // Queue a cell, unless an edge is so close to its centre that the cell can
+    // neither beat the best point nor contain a better one: then stop measuring
+    // at that edge. `near` is the parent cell's nearest edge, tried first because
+    // it is usually the one that rules the cell out.
+    function addCell(cx, cy, ch, near) {
+        var reach = ch * Math.SQRT2, limit = Math.min(best.d, best.d + precision - reach);
+        var limitSq = limit > 0 ? limit * limit : -1;
+        if (limitSq > 0 && edgeDistSq(cx, cy, near) < limitSq) return;
+        var inside = false, minSq = Infinity, at = 0;
+        for (var s = 0; s < segs.length; s += 4) {
+            var ay = segs[s + 1], by = segs[s + 3];
+            if ((ay > cy) !== (by > cy) && (cx < (segs[s + 2] - segs[s]) * (cy - ay) / (by - ay) + segs[s])) inside = !inside;
+            var dsq = edgeDistSq(cx, cy, s);
+            if (dsq < minSq) { minSq = dsq; at = s; if (dsq < limitSq) return; }
+        }
+        var d = minSq === 0 ? 0 : (inside ? 1 : -1) * Math.sqrt(minSq);
+        queue.push({ x: cx, y: cy, h: ch, d: d, max: d + reach, near: at });
+    }
+    function edgeDistSq(px, py, s) {
+        var ex = segs[s], ey = segs[s + 1], dx = segs[s + 2] - ex, dy = segs[s + 3] - ey;
+        if (dx !== 0 || dy !== 0) {
+            var t = ((px - ex) * dx + (py - ey) * dy) / (dx * dx + dy * dy);
+            if (t > 1) { ex = segs[s + 2]; ey = segs[s + 3]; }
+            else if (t > 0) { ex += dx * t; ey += dy * t; }
+        }
+        dx = px - ex; dy = py - ey;
+        return dx * dx + dy * dy;
+    }
+}
 function makeCell(x, y, h, rings) {
     var d = pointToPolygonDist(x, y, rings);
     return { x: x, y: y, h: h, d: d, max: d + h * Math.SQRT2 };
@@ -982,6 +1015,23 @@ function labelPole(rings, precision) {
     return polylabel(rings, precision);
 }
 
+// labelPole for an SVG shape, remembered on the shape: an automated batch shares
+// its shapes between runs, so each point is only searched for once.
+function shapePole(shape, rings, precision) {
+    var m = shape.poleMemo;
+    if (m && m.rings === rings && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
+    var pole = labelPole(rings, precision);
+    shape.poleMemo = { rings: rings, precision: precision, pole: pole };
+    return pole;
+}
+
+// Is the point inside the rings (even-odd)? Much quicker than the distance.
+function insideRings(x, y, rings) {
+    var inside = false;
+    for (var k = 0; k < rings.length; k++) if (ringContains(rings[k], x, y)) inside = !inside;
+    return inside;
+}
+
 function ringContains(ring, x, y) {
     var inside = false;
     for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -1129,7 +1179,7 @@ function resolveLabelsOnce(items, o, order) {
         if (!covered(it.x, it.y)) pts.push([it.x, it.y, 0]);
         for (var gx = 0; gx <= n; gx++) for (var gy = 0; gy <= n; gy++) {
             var px = bx0 + gx * (bx1 - bx0) / n, py = by0 + gy * (by1 - by0) / n;
-            if (covered(px, py) || pointToPolygonDist(px, py, it.rings) <= 0) continue;
+            if (covered(px, py) || !insideRings(px, py, it.rings)) continue;
             pts.push([px, py, (px - it.x) * (px - it.x) + (py - it.y) * (py - it.y)]);
         }
         // Nothing inside is uncovered (a label sits on most of the path): points
@@ -1202,20 +1252,15 @@ function resolveLabelsOnce(items, o, order) {
             mapShapes = [];
             for (var k = 0; k < items.length; k++) {
                 if (items[k].callout) continue;
-                var b = [Infinity, Infinity, -Infinity, -Infinity], rs = items[k].rings;
-                for (var r = 0; r < rs.length; r++) for (var q = 0; q < rs[r].length; q++) {
-                    var p = rs[r][q];
-                    if (p[0] < b[0]) b[0] = p[0]; if (p[0] > b[2]) b[2] = p[0];
-                    if (p[1] < b[1]) b[1] = p[1]; if (p[1] > b[3]) b[3] = p[1];
-                }
-                mapShapes.push({ rings: rs, b: b });
+                mapShapes.push({ rings: items[k].rings, b: bbox(items[k]) });
+
             }
         }
         var x0 = cx - hw, y0 = cy - hh, x1 = cx + hw, y1 = cy + hh;
         for (var m = 0; m < mapShapes.length; m++) {
             var s = mapShapes[m];
             if (s.b[2] < x0 || s.b[0] > x1 || s.b[3] < y0 || s.b[1] > y1) continue;
-            if (pointToPolygonDist(cx, cy, s.rings) > 0) return true;
+            if (insideRings(cx, cy, s.rings)) return true;
             for (var r2 = 0; r2 < s.rings.length; r2++) {
                 var ring = s.rings[r2];
                 for (var i2 = 0, j2 = ring.length - 1; i2 < ring.length; j2 = i2++)
@@ -1247,12 +1292,7 @@ function resolveLabelsOnce(items, o, order) {
                 // the spot allows.
                 hw = hw0 * minScale; hh = hh0 * minScale;
                 // How far "on the path" can reach: the path's box plus the label's size.
-                var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, r, q;
-                for (r = 0; r < it.rings.length; r++) for (q = 0; q < it.rings[r].length; q++) {
-                    var pp = it.rings[r][q];
-                    if (pp[0] < bx0) bx0 = pp[0]; if (pp[0] > bx1) bx1 = pp[0];
-                    if (pp[1] < by0) by0 = pp[1]; if (pp[1] > by1) by1 = pp[1];
-                }
+                var bb = bbox(it), bx0 = bb[0], by0 = bb[1], bx1 = bb[2], by1 = bb[3];
                 var reach = Math.max(Math.abs(bx0 - it.x), Math.abs(bx1 - it.x)) + hw;
                 reach = Math.sqrt(reach * reach + Math.pow(Math.max(Math.abs(by0 - it.y), Math.abs(by1 - it.y)) + hh, 2));
                 var step = Math.max(Math.min(hw, hh), (o.maxR || reach) / 2000);
@@ -1285,7 +1325,7 @@ function resolveLabelsOnce(items, o, order) {
                         if (it.fixed && !clearOf(cx, cy, hw, hh, reserved)) continue;
                         // "On the path": the label's centre is inside its own path.
                         // Off that, it is outside and gets a leader line.
-                        if (!it.callout && dist <= reach && pointToPolygonDist(cx, cy, it.rings) > 0) {
+                        if (!it.callout && dist <= reach && insideRings(cx, cy, it.rings)) {
                             if (!boundary) boundary = [cx, cy];
                             continue;
                         }
@@ -1447,19 +1487,6 @@ function resolveLabelsOnce(items, o, order) {
         }
         return false;
     }
-    // Space between this box and the nearest other label (edge to edge), capped.
-    function spaceAround(x, cx, cy, hw, hh, cap) {
-        var m = cap;
-        for (var k = 0; k < placed.length; k++) {
-            var p = placed[k];
-            if (p.idx === x) continue;
-            var sx = Math.abs(cx - p.x) - hw - p.hw, sy = Math.abs(cy - p.y) - hh - p.hh;
-            var d = sx > 0 && sy > 0 ? Math.sqrt(sx * sx + sy * sy) : Math.max(sx, sy);
-            if (d < m) m = d;
-        }
-        return m;
-    }
-
     // ---- Repair: bring labels with a leader back onto their own path. ----
     // For each label off its path, try spots on its own path (centre inside it,
     // nearest the pole first) that only overlap labels which are themselves on
@@ -1491,28 +1518,30 @@ function resolveLabelsOnce(items, o, order) {
         if (res.leader) { res.leader.idx = idx; leaders.push(res.leader); }
         out[idx] = res;
     }
-    function bbox(it) {
+    function bbox(it) {   // of the label's path; kept on the item for later passes
+        if (it.bounds) return it.bounds;
         var b = [Infinity, Infinity, -Infinity, -Infinity];
         for (var r = 0; r < it.rings.length; r++) for (var q = 0; q < it.rings[r].length; q++) {
             var p = it.rings[r][q];
             if (p[0] < b[0]) b[0] = p[0]; if (p[0] > b[2]) b[2] = p[0];
             if (p[1] < b[1]) b[1] = p[1]; if (p[1] > b[3]) b[3] = p[1];
         }
-        return b;
+        return (it.bounds = b);
     }
     // Spots whose centre is inside the label's own path, nearest the pole first
     // (sideways distance preferred, as in the main search).
     function pathSpots(it) {
+        if (it.spots) return it.spots;
         var b = bbox(it), hw = it.w / 2, hh = it.h / 2, vw = Math.max(1, o.vertical || 1);
         var st = Math.max(Math.min(hw, hh) / 2, Math.max(b[2] - b[0], b[3] - b[1]) / 40), pts = [];
         for (var cx = b[0]; cx <= b[2]; cx += st) for (var cy = b[1]; cy <= b[3]; cy += st) {
-            if (pointToPolygonDist(cx, cy, it.rings) <= 0) continue;
+            if (!insideRings(cx, cy, it.rings)) continue;
             var dx = cx - it.x, dy = (cy - it.y) * vw;
             pts.push([cx, cy, dx * dx + dy * dy]);
         }
-        if (pointToPolygonDist(it.x, it.y, it.rings) > 0) pts.push([it.x, it.y, 0]);
+        if (insideRings(it.x, it.y, it.rings)) pts.push([it.x, it.y, 0]);
         pts.sort(function (a, c) { return a[2] - c[2]; });
-        return pts.slice(0, 150);
+        return (it.spots = pts.slice(0, 150));
     }
     function onPathRes(it, cx, cy) {
         var hw = it.w / 2, hh = it.h / 2;
@@ -1880,7 +1909,7 @@ function matchShape(gb, shapeBounds, tol) {
     // The callout's dot: at the selected district's pole, in the label 1 colour.
     var marker = null, exportMarkers = [];
     if (callout) {
-        var mPole = labelPole(selInfo.shape.rings, opts.precision / scale);
+        var mPole = shapePole(selInfo.shape, selInfo.shape.rings, opts.precision / scale);
         var mD = Math.round(opts.fontSize * middot_size * 10) / 10;
         var mPt = toAI(mPole.x, mPole.y), mR = mD / 2;
         var mDot = markerLayer.pathItems.ellipse(mPt[1] + mR, mPt[0] - mR, mD, mD);
@@ -1911,11 +1940,22 @@ function matchShape(gb, shapeBounds, tol) {
     }
     exportPaths = exportPaths.concat(exportSelected);
 
-    var progress = makeProgress(shapes.length);
+    // Every shape's rings and label point (found once per batch, see shapePole).
+    markTime('other setup');
+    var shapeRings = [], poles = [];
+    for (var ps = 0; ps < shapes.length; ps++) {
+        shapeRings.push(ringsAfterCopy(shapes[ps]));
+        poles.push(null);
+        if (shapes[ps].rings.length === 0 || shapes[ps].attr === null) continue;
+        try { poles[ps] = shapePole(shapes[ps], shapeRings[ps], opts.precision / scale); } catch (ePole) {}
+    }
+    markTime('label points');
+
+    // An automated batch has its own progress window.
+    var progress = auto ? { update: function () {}, close: function () {} } : makeProgress(shapes.length);
     var placed = 0, noAttr = 0, noMatch = 0, failed = 0, wrapped = 0, overflow = 0, boldMissing = false;
     var rangeWrapped = 0, rangeOverflow = 0;
     var labelRecs = [];   // every label, for the overlap pass after this loop
-    markTime('other setup');
     // Pass 1: create every label, plus a temporary frame for each other version
     // of its text (its wrapped forms), without letting Illustrator lay out text
     // in between: that layout (a redraw) is the slow part, so it happens once
@@ -1928,8 +1968,8 @@ function matchShape(gb, shapeBounds, tol) {
             if (shape.rings.length === 0) continue;
             if (shape.attr === null) { noAttr++; continue; }
             var key = parentKey(shape);
-            var rings = ringsAfterCopy(shape);
-            var pole = labelPole(rings, opts.precision / scale);
+            var rings = shapeRings[k];
+            var pole = poles[k] || shapePole(shape, rings, opts.precision / scale);
             var pt = toAI(pole.x, pole.y);
             var lrec;
             if (isSelected(shape)) {
@@ -1982,6 +2022,7 @@ function matchShape(gb, shapeBounds, tol) {
     progress.close();
 
     // Pass 2: lay out all text once, measure every version, keep the best one.
+    markTime('create labels');
     redraw();
     var anyRewrapped = false;
     for (var pl = 0; pl < pendingLabels.length; pl++) {
@@ -2025,7 +2066,7 @@ function matchShape(gb, shapeBounds, tol) {
         var gbC = labelRecs[pl].tf.geometricBounds, ptC = labelRecs[pl].pt;
         labelRecs[pl].tf.translate(ptC[0] - (gbC[0] + gbC[2]) / 2, ptC[1] - (gbC[1] + gbC[3]) / 2);
     }
-    markTime('labels');
+    markTime('text layout + measuring');
     if (callout) overflow = 0;   // a callout label sits beside its dot by design
 
     // ---- Overlaps: shift labels off their pole where they would overlap another
