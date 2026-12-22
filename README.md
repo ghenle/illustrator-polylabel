@@ -17,7 +17,7 @@ Each run goes through these steps:
 3. **Read the SVG.** Each path's name, GEOID and outline are read from the file. In a combined SVG, the visible map is separated from the hidden full set of districts.
 4. **Line up the file and the document.** Comparing the bounds of the two gives the scale and position that turn SVG coordinates into Illustrator ones.
 5. **Colour the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colours.
-6. **Find the label points.** Each shape's label point is found with the method chosen in the setup screen: Selective, Hybrid or pole of inaccessibility. If the selected district lies inside a range, a dot is drawn at its point.
+6. **Find the label points.** Each shape's label point is found with the method chosen in the setup screen: Selective, Hybrid, Weighted or pole of inaccessibility. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
 8. **Resolve overlaps.** The script tries several placement orders and keeps the one with the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
 9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
@@ -114,6 +114,7 @@ All labels start at the same font size, which scales with the width of the map.
   |---|---|
   | Selective (default) | The geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge. |
   | Hybrid | The same, but where the midpoint is unsuitable, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
+  | Weighted | A point part of the way along that line, set by **Weight (%)**: 0 is the midpoint and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, Selective's choice is used instead. |
   | pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
 
 - The geographic midpoint is the centre of the shape's area on the map, its balance point. It is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
@@ -183,8 +184,9 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
 | `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
 | `horizontal_preference` | `2` | How many times its length a vertical move counts |
-| `label_point_method` | `'selective'` | Starting choice for the label point: `'selective'`, `'hybrid'` or `'pole'` |
-| `selective_min_clearance` | `0.5` | Selective and Hybrid: least distance to the edge a label point needs, as a share of the pole of inaccessibility's. Higher values leave the midpoint more often |
+| `label_point_method` | `'selective'` | Starting choice for the label point: `'selective'`, `'hybrid'`, `'weighted'` or `'pole'` |
+| `weighted_position` | `50` | Weighted: starting value for how far the point is from the midpoint to the pole of inaccessibility, in percent |
+| `selective_min_clearance` | `0.5` | Selective, Hybrid and Weighted: least distance to the edge a label point needs, as a share of the pole of inaccessibility's. Higher values leave the midpoint more often |
 | `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
 | `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |

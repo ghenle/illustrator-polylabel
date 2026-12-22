@@ -158,7 +158,7 @@ A label point: where a shape's label starts, inside the shape.
 - `x` (number): x
 - `y` (number): y
 - `distance` (number): distance to the nearest edge
-- `replaced` (boolean, optional): true if the midpoint was outside the shape or too close to its edge, so Selective or Hybrid used another point
+- `replaced` (boolean, optional): true if the midpoint was outside the shape or too close to its edge, so Selective or Hybrid used another point, or if Weighted had no clear line
 
 ### Type: `Cell`
 
@@ -350,7 +350,8 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `automate` (boolean): true to run every entry
 - `outputFolder` (string): output folder, or ''
 - `choices` (Choice[]): the district list
-- `pointMethod` (string): how label points are found: 'selective', 'hybrid' or 'pole'
+- `pointMethod` (string): how label points are found: 'selective', 'hybrid', 'weighted' or 'pole'
+- `pointWeight` (number): Weighted: how far from the midpoint to the pole, 0 to 100
 - `style` (boolean): colour the map paths
 - `re1` (RegExp): label 1 regex
 - `re2` (RegExp): label 2 regex
@@ -859,6 +860,23 @@ Finds a shape's geographic midpoint: the centre of its area on the map, its bala
 - `rings` (Rings): the shape's outlines
 - **Returns** (Pole or null): the midpoint, or null if the shape has no area. Its distance is negative if it lies outside the shape.
 
+### `labelledRings(rings)`
+
+Gets the part of a shape that its label point is worked out from: the largest polygon when prefer_largest_polygon is on, otherwise the whole shape.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Rings): the outlines to use
+
+### `pointAlongLine(mid, pole, rings, weight)`
+
+Finds a point part of the way along the straight line from a shape's midpoint to its pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardsPole` for what far enough means).
+
+- `mid` (Pole): the midpoint
+- `pole` (Pole): the pole of inaccessibility
+- `rings` (Rings): the shape's outlines
+- `weight` (number): how far along the line, in percent: 0 = the midpoint, 100 = the pole
+- **Returns** (Pole or null): the point, or null if any part of the line is unsuitable
+
 ### `pointTowardsPole(mid, pole, rings)`
 
 Finds the nearest point to a shape's midpoint that is inside the shape and far enough from its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough means at least `selective_min_clearance` times the pole's distance to the nearest edge.
@@ -868,23 +886,25 @@ Finds the nearest point to a shape's midpoint that is inside the shape and far e
 - `rings` (Rings): the shape's outlines
 - **Returns** (Pole): the point
 
-### `labelPole(rings, precision, method)`
+### `labelPole(rings, precision, method, weight)`
 
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardsPole`).
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardsPole`). The weighted method uses a point part of the way along that line, or the selective method's choice if any of the line is unsuitable (see `pointAlongLine`).
 
 - `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default here), 'selective' or 'hybrid'
-- **Returns** (Pole): the label point, with replaced = true if it isn't the midpoint because that was unsuitable
+- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid' or 'weighted'
+- `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
+- **Returns** (Pole): the label point, with replaced = true if the midpoint (or, for weighted, the line) was unsuitable
 
-### `shapePole(shape, rings, precision, method)`
+### `shapePole(shape, rings, precision, method, weight)`
 
 Finds a shape's label point once and remembers it, so an automated batch doesn't search again.
 
 - `shape` (Shape): the shape that keeps the result
 - `rings` (Rings): the outlines to use
 - `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default here), 'selective' or 'hybrid'
+- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid' or 'weighted'
+- `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
 - **Returns** (Pole): the label point
 
 ### `insideRings(x, y, rings)`
@@ -1244,7 +1264,7 @@ Converts an SVG point to a point in the document.
 
 Gets a label point method's name, for the summary.
 
-- `id` (string): 'selective', 'hybrid' or 'pole'
+- `id` (string): 'selective', 'hybrid', 'weighted' or 'pole'
 - **Returns** (string): its name in the setup screen
 
 ### `isSelected(shape)`
@@ -1668,7 +1688,7 @@ Shows the setup screen and checks what was entered.
 
 ### `syncFields()`
 
-*Helper inside `showDialog`.* Keeps the setup screen in step with its choices: describes the chosen label point method, and greys out sizes that aren't in use.
+*Helper inside `showDialog`.* Keeps the setup screen in step with its choices: describes the chosen label point method, and greys out fields that aren't in use.
 
 ### `outputPrefsFile()`
 

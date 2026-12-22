@@ -90,7 +90,7 @@
  * @property {number} y - y
  * @property {number} distance - distance to the nearest edge
  * @property {boolean} [replaced] - true if the midpoint was outside the shape or too close to
- *   its edge, so Selective or Hybrid used another point
+ *   its edge, so Selective or Hybrid used another point, or if Weighted had no clear line
  */
 
 /**
@@ -300,8 +300,9 @@
  * @property {boolean} automate - true to run every entry
  * @property {string} outputFolder - output folder, or ''
  * @property {Choice[]} choices - the district list
- * @property {string} pointMethod - how label points are found: 'selective', 'hybrid' or
- *   'pole'
+ * @property {string} pointMethod - how label points are found: 'selective', 'hybrid',
+ *   'weighted' or 'pole'
+ * @property {number} pointWeight - Weighted: how far from the midpoint to the pole, 0 to 100
  * @property {boolean} style - colour the map paths
  * @property {RegExp} re1 - label 1 regex
  * @property {RegExp} re2 - label 2 regex
@@ -393,9 +394,14 @@ var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the
 //                where the midpoint is outside the district or too close to its edge
 //   'hybrid'     the same, but instead of going all the way to the pole, the nearest point
 //                to the midpoint with enough room, on the line between the two
+//   'weighted'   part of the way along that line (see weighted_position), if every point of it
+//                has enough room; otherwise the same as 'selective'
 //   'pole'       pole of inaccessibility, the point farthest from the district's edges
 var label_point_method = 'selective';
-// Selective and Hybrid: the least room a label point needs, as a share of the pole's distance to
+// (setup screen) Weighted only: how far along the line, in percent. 0 = at the midpoint,
+// 100 = at the pole.
+var weighted_position = 50;
+// Selective, Hybrid and Weighted: the least room a label point needs, as a share of the pole's distance to
 // the nearest edge. 0.5 = at least half. Higher values leave the midpoint more often; 0 leaves it
 // only when the midpoint is outside.
 var selective_min_clearance = 0.5;
@@ -442,6 +448,7 @@ var automate = false;                      // (setup screen) make and save a map
 var LABEL_POINT_METHODS = [
     { id: 'selective', text: 'Selective', hint: 'The geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
     { id: 'hybrid', text: 'Hybrid', hint: 'The nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
+    { id: 'weighted', text: 'Weighted', hint: 'Part of the way from the midpoint to the pole of inaccessibility, if the whole line has room.' },
     { id: 'pole', text: 'pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' }
 ];
 
@@ -1746,6 +1753,51 @@ function shapeMidpoint(rings) {
 }
 
 /**
+ * Gets the part of a shape that its label point is worked out from: the largest polygon when
+ * prefer_largest_polygon is on, otherwise the whole shape.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Rings} the outlines to use
+ */
+function labelledRings(rings) {
+    if (prefer_largest_polygon) {
+        var polys = splitPolygons(rings);
+        if (polys.length > 1) return polys[0].rings;
+    }
+    return rings;
+}
+
+/**
+ * Finds a point part of the way along the straight line from a shape's midpoint to its pole of
+ * inaccessibility, as long as every point of the line is inside the shape and far enough from
+ * its edges (see pointTowardsPole for what far enough means).
+ *
+ * A point with room to spare can't have an unsuitable point nearer than that spare room, so
+ * each step along the line can safely be that long.
+ *
+ * @param {Pole} mid - the midpoint
+ * @param {Pole} pole - the pole of inaccessibility
+ * @param {Rings} rings - the shape's outlines
+ * @param {number} weight - how far along the line, in percent: 0 = the midpoint, 100 = the pole
+ * @returns {Pole|null} the point, or null if any part of the line is unsuitable
+ */
+function pointAlongLine(mid, pole, rings, weight) {
+    rings = labelledRings(rings);
+    var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
+    var need = selective_min_clearance * pole.distance, least = length / 1000;
+    var at = 0, distance = mid.distance;
+    while (at < length) {
+        if (!(distance > 0 && distance >= need)) return null;
+        at += Math.max(distance - need, least);
+        if (at < length) distance = pointToPolygonDist(mid.x + dx * at / length, mid.y + dy * at / length, rings);
+    }
+    if (weight <= 0) return mid;
+    if (weight >= 100) return pole;
+    var x = mid.x + dx * weight / 100, y = mid.y + dy * weight / 100;
+    return { x: x, y: y, distance: pointToPolygonDist(x, y, rings) };
+}
+
+/**
  * Finds the nearest point to a shape's midpoint that is inside the shape and far enough from
  * its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough
  * means at least selective_min_clearance times the pole's distance to the nearest edge.
@@ -1760,10 +1812,7 @@ function shapeMidpoint(rings) {
  * @returns {Pole} the point
  */
 function pointTowardsPole(mid, pole, rings) {
-    if (prefer_largest_polygon) {
-        var polys = splitPolygons(rings);
-        if (polys.length > 1) rings = polys[0].rings;
-    }
+    rings = labelledRings(rings);
     var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
     var need = selective_min_clearance * pole.distance, least = length / 1000;
     var at = 0, distance = mid.distance;
@@ -1782,28 +1831,34 @@ function pointTowardsPole(mid, pole, rings) {
  * prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole
  * of inaccessibility where the midpoint is outside the shape or too close to its edge (see
  * selective_min_clearance). The hybrid method then uses the nearest suitable point to the
- * midpoint on the line between the two instead (see pointTowardsPole).
+ * midpoint on the line between the two instead (see pointTowardsPole). The weighted method uses
+ * a point part of the way along that line, or the selective method's choice if any of the line
+ * is unsuitable (see pointAlongLine).
  *
  * @param {Rings} rings - the shape's outlines
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective' or 'hybrid'
- * @returns {Pole} the label point, with replaced = true if it isn't the midpoint because that was
- *   unsuitable
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid' or 'weighted'
+ * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
+ * @returns {Pole} the label point, with replaced = true if the midpoint (or, for weighted, the
+ *   line) was unsuitable
  */
-function labelPole(rings, precision, method) {
-    if (method === 'selective' || method === 'hybrid') {
+function labelPole(rings, precision, method, weight) {
+    if (method === 'selective' || method === 'hybrid' || method === 'weighted') {
         var mid = shapeMidpoint(rings), inside = !!mid && mid.distance > 0;
         var pole = labelPole(rings, precision);
-        if (inside && mid.distance >= selective_min_clearance * pole.distance) return mid;
+        if (mid && method === 'weighted') {
+            var along = pointAlongLine(mid, pole, rings, weight);
+            if (along) return along;
+        }
+        if (inside && mid.distance >= selective_min_clearance * pole.distance) {
+            if (method === 'weighted') mid.replaced = true;
+            return mid;
+        }
         var point = mid && method === 'hybrid' ? pointTowardsPole(mid, pole, rings) : pole;
         point.replaced = true;
         return point;
     }
-    if (prefer_largest_polygon) {
-        var polys = splitPolygons(rings);
-        if (polys.length > 1) return polylabel(polys[0].rings, precision);
-    }
-    return polylabel(rings, precision);
+    return polylabel(labelledRings(rings), precision);
 }
 
 /**
@@ -1813,14 +1868,15 @@ function labelPole(rings, precision, method) {
  * @param {Shape} shape - the shape that keeps the result
  * @param {Rings} rings - the outlines to use
  * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective' or 'hybrid'
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid' or 'weighted'
+ * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
  * @returns {Pole} the label point
  */
-function shapePole(shape, rings, precision, method) {
+function shapePole(shape, rings, precision, method, weight) {
     var m = shape.poleMemo;
-    if (m && m.rings === rings && m.method === method && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
-    var pole = labelPole(rings, precision, method);
-    shape.poleMemo = { rings: rings, precision: precision, method: method, pole: pole };
+    if (m && m.rings === rings && m.method === method && m.weight === weight && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
+    var pole = labelPole(rings, precision, method, weight);
+    shape.poleMemo = { rings: rings, precision: precision, method: method, weight: weight, pole: pole };
     return pole;
 }
 /**
@@ -2914,7 +2970,7 @@ function matchShape(gb, shapeBounds, tol) {
     /**
      * Gets a label point method's name, for the summary.
      *
-     * @param {string} id - 'selective', 'hybrid' or 'pole'
+     * @param {string} id - 'selective', 'hybrid', 'weighted' or 'pole'
      * @returns {string} its name in the setup screen
      */
     function pointMethodText(id) {
@@ -3021,12 +3077,12 @@ function matchShape(gb, shapeBounds, tol) {
     // The district copied onto the map (if any), and a point inside it. With a
     // callout nothing is copied, so the range keeps its whole area.
     var copiedShape = (selInfo && selInfo.fromHidden && !callout) ? selInfo.shape : null;
-    var copiedPoint = copiedShape ? labelPole(copiedShape.rings, opts.precision / scale, opts.pointMethod) : null;
+    var copiedPoint = copiedShape ? labelPole(copiedShape.rings, opts.precision / scale, opts.pointMethod, opts.pointWeight) : null;
 
     // The callout's dot: at the selected district's pole, in the label 1 colour.
     var marker = null, exportMarkers = [];
     if (callout) {
-        var mPole = shapePole(selInfo.shape, selInfo.shape.rings, opts.precision / scale, opts.pointMethod);
+        var mPole = shapePole(selInfo.shape, selInfo.shape.rings, opts.precision / scale, opts.pointMethod, opts.pointWeight);
         var mD = Math.round(opts.fontSize * middot_size * 10) / 10;
         var mPt = toAI(mPole.x, mPole.y), mR = mD / 2;
         var mDot = markerLayer.pathItems.ellipse(mPt[1] + mR, mPt[0] - mR, mD, mD);
@@ -3072,7 +3128,7 @@ function matchShape(gb, shapeBounds, tol) {
         shapeRings.push(ringsAfterCopy(shapes[ps]));
         poles.push(null);
         if (shapes[ps].rings.length === 0 || shapes[ps].attr === null) continue;
-        try { poles[ps] = shapePole(shapes[ps], shapeRings[ps], opts.precision / scale, opts.pointMethod); } catch (ePole) {}
+        try { poles[ps] = shapePole(shapes[ps], shapeRings[ps], opts.precision / scale, opts.pointMethod, opts.pointWeight); } catch (ePole) {}
     }
     var poleReplaced = 0;
     for (var pr = 0; pr < poles.length; pr++) if (poles[pr] && poles[pr].replaced) poleReplaced++;
@@ -3096,7 +3152,7 @@ function matchShape(gb, shapeBounds, tol) {
             if (shape.attr === null) { noAttr++; continue; }
             var key = parentKey(shape);
             var rings = shapeRings[k];
-            var pole = poles[k] || shapePole(shape, rings, opts.precision / scale, opts.pointMethod);
+            var pole = poles[k] || shapePole(shape, rings, opts.precision / scale, opts.pointMethod, opts.pointWeight);
             var pt = toAI(pole.x, pole.y);
             var lrec;
             if (isSelected(shape)) {
@@ -3384,8 +3440,9 @@ function matchShape(gb, shapeBounds, tol) {
     var summary = ('Labelled ' + placed + ' of ' + shapes.length + ' shapes.' + restoreNote + exportNote +
         (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + opts.geoidAttr + ' = "' + opts.geoid + '", so nothing got label 1.') +
         copyNote +
-        '\nLabel points: ' + pointMethodText(opts.pointMethod) + '.' +
-        (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
+        '\nLabel points: ' + pointMethodText(opts.pointMethod) + (opts.pointMethod === 'weighted' ? ', ' + opts.pointWeight + '%' : '') + '.' +
+        (poleReplaced && opts.pointMethod === 'weighted' ? ' ' + poleReplaced + ' shape(s) had no clear line from the midpoint to the pole of inaccessibility, so Selective\'s choice was used there.' :
+            poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
             (opts.pointMethod === 'hybrid' ? 'a point towards the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
@@ -4320,6 +4377,10 @@ function matchShape(gb, shapeBounds, tol) {
             if (LABEL_POINT_METHODS[pm].id === label_point_method) pointPick = pm;
         }
         pointList.selection = pointPick;
+        pointRow.add('statictext', undefined, 'Weight (%):');
+        var weightField = pointRow.add('edittext', undefined, String(weighted_position));
+        weightField.characters = 5;
+        weightField.helpTip = 'Weighted only: how far to slide the label point. 0 = at the geographic midpoint, 100 = at the pole of inaccessibility.';
         var pointHint = po.add('statictext', undefined, '');
         pointHint.preferredSize.width = 560;
         var size = row(po, 'Label font size (pt or auto):', String(label_font_size), 6,
@@ -4368,10 +4429,12 @@ function matchShape(gb, shapeBounds, tol) {
 
         /**
          * Keeps the setup screen in step with its choices: describes the chosen label point
-         * method, and greys out sizes that aren't in use.
+         * method, and greys out fields that aren't in use.
          */
         function syncFields() {
-            pointHint.text = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].hint;
+            var chosen = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick];
+            pointHint.text = chosen.hint;
+            weightField.enabled = chosen.id === 'weighted';
             dsz.enabled = !!dot.value;
             pngScale.enabled = !!pngBox.value;
         }
@@ -4397,6 +4460,9 @@ function matchShape(gb, shapeBounds, tol) {
             }
             if (choices.length < 2 && !confirm('No path in this SVG has the attribute "' + geoidAttr() +
                 '", so no district can be selected and every path is labelled as a range.\n\nContinue anyway?')) continue;
+            var method = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].id;
+            var weight = parseFloat(weightField.text);
+            if (method === 'weighted' && !(weight >= 0 && weight <= 100)) { alert('The weight must be a number from 0 (at the geographic midpoint) to 100 (at the pole of inaccessibility).'); continue; }
             var outPath = outField.text.replace(/^\s+|\s+$/g, '');
             if (outPath && !new Folder(outPath).exists) { alert('The output folder does not exist:\n' + outPath); continue; }
             if (autoBox.value && !outPath) { alert('Automate needs an output folder: choose one with Browse...'); continue; }
@@ -4416,7 +4482,8 @@ function matchShape(gb, shapeBounds, tol) {
                 geoid: currentGeoid(),
                 // the state's FIPS code (06): the file name when no district is selected
                 statefp: choices.length ? choices[0].statefp : '',
-                pointMethod: LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].id,
+                pointMethod: method,
+                pointWeight: method === 'weighted' ? weight : 0,
                 style: styleBox.value,
                 re1: r1, re2: r2,
                 // 'auto' or a number; resolved once the map's size is known.
