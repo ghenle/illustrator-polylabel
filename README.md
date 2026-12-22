@@ -1,8 +1,40 @@
 # illustrator-polylabel
 
+## Overview
+
 An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *pole of inaccessibility* (the point inside the shape farthest from its edges), using a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel), then moves labels only where they would collide.
 
 The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
+
+### How it works
+
+The script works from two things at once: the map open in Illustrator, and the SVG file it came from. Illustrator discards the Census attributes when it opens an SVG, so the script reads names and shapes from the file, then matches them to the paths on screen.
+
+Each run goes through these steps:
+
+1. **Restore the original art.** The first run saves a hidden copy of the art. Every later run starts by restoring it, so results never build on an earlier run.
+2. **Ask for the settings.** The setup screen reads the SVG and lists its districts. The first entry labels the whole state.
+3. **Read the SVG.** Each path's name, GEOID and outline are read from the file. In a combined SVG, the visible map is separated from the hidden full set of districts.
+4. **Line up the file and the document.** Comparing the bounds of the two gives the scale and position that turn SVG coordinates into Illustrator ones.
+5. **Colour the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colours.
+6. **Find the label points.** polylabel finds each shape's label point. If the selected district lies inside a range, a dot is drawn at its point.
+7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
+8. **Resolve overlaps.** The script tries several placement orders and keeps the one with the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
+9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
+10. **Save the files.** The SVG is built directly from the source shapes. The PNG is exported by Illustrator from the finished map.
+
+With **Automate** on, these steps repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch.
+
+### How the code is organised
+
+| Part of `polylabel-labels.jsx` | What it does |
+|---|---|
+| `SETTINGS` block | Colours, sizes, attribute names and export options |
+| `POLYLABEL CORE` block | All the calculation: polylabel, reading the SVG, label text, placement and building the exported SVG. It doesn't use Illustrator, so it can be tested outside it. |
+| Main run and helpers | Everything that works with the Illustrator document, plus the setup screen |
+| Driver at the end | Starts a single run, or the Automate batch and its log |
+
+Every function is documented above its code and in the [function reference](FUNCTIONS.md).
 
 ## Usage
 

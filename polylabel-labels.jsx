@@ -39,10 +39,17 @@
 
 #target illustrator
 
-// One labelling run. preset = null: interactive (dialog, alerts, Save dialog).
-// It returns { automate: opts } when the dialog's Automate box is ticked; the
-// driver at the end of the file then calls it once per list entry with those
-// options (automated: no dialog, no alerts, no Save dialog) and gets back a result.
+/**
+ * One labelling run. preset = null: interactive (dialog, alerts, Save dialog).
+ * It returns { automate: opts } when the dialog's Automate box is ticked; the
+ * driver at the end of the file then calls it once per list entry with those
+ * options (automated: no dialog, no alerts, no Save dialog) and gets back a result.
+ *
+ * @param {Object|null} preset - null for an interactive run, or the options of an automated
+ *   run (see showDialog, plus automated and cache)
+ * @returns {Object|undefined} { automate: options } when Automate was ticked; { problems,
+ *   summary, line } from an automated run; otherwise nothing
+ */
 function polylabelRun(preset) {
 
 // ==== SETTINGS ====
@@ -146,9 +153,16 @@ var statefp_attribute = 'fme:STATEFP';
 // ==== END SETTINGS ====
 
 // ==== POLYLABEL CORE START ====
-// rings: array of rings, each ring an array of [x, y]. All rings are tested with
-// the even-odd rule, so holes and multi-part shapes (islands) both work.
-// Returns {x, y, distance}: distance is the radius of the largest empty circle.
+/**
+ * rings: array of rings, each ring an array of [x, y]. All rings are tested with
+ * the even-odd rule, so holes and multi-part shapes (islands) both work.
+ * Returns {x, y, distance}: distance is the radius of the largest empty circle.
+ *
+ * @param {Array} rings - the shape's outlines, each an array of [x, y] points
+ * @param {number} precision - how close to the true optimum to get, in the rings' units
+ *   (default 1)
+ * @returns {Object} { x, y, distance }
+ */
 function polylabel(rings, precision) {
     precision = precision || 1.0;
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -195,10 +209,17 @@ function polylabel(rings, precision) {
     }
     return { x: best.x, y: best.y, distance: best.d };
 
-    // Queue a cell, unless an edge is so close to its centre that the cell can
-    // neither beat the best point nor contain a better one: then stop measuring
-    // at that edge. `near` is the parent cell's nearest edge, tried first because
-    // it is usually the one that rules the cell out.
+    /**
+     * Queue a cell, unless an edge is so close to its centre that the cell can
+     * neither beat the best point nor contain a better one: then stop measuring
+     * at that edge. `near` is the parent cell's nearest edge, tried first because
+     * it is usually the one that rules the cell out.
+     *
+     * @param {number} cx - cell centre x
+     * @param {number} cy - cell centre y
+     * @param {number} ch - half the cell's size
+     * @param {number} near - index in segs of the parent cell's nearest edge
+     */
     function addCell(cx, cy, ch, near) {
         var reach = ch * Math.SQRT2, limit = Math.min(best.d, best.d + precision - reach);
         var limitSq = limit > 0 ? limit * limit : -1;
@@ -213,6 +234,14 @@ function polylabel(rings, precision) {
         var d = minSq === 0 ? 0 : (inside ? 1 : -1) * Math.sqrt(minSq);
         queue.push({ x: cx, y: cy, h: ch, d: d, max: d + reach, near: at });
     }
+    /**
+     * Squared distance from a point to one edge in the flat segs array.
+     *
+     * @param {number} px - point x
+     * @param {number} py - point y
+     * @param {number} s - index in segs where the edge starts
+     * @returns {number} squared distance
+     */
     function edgeDistSq(px, py, s) {
         var ex = segs[s], ey = segs[s + 1], dx = segs[s + 2] - ex, dy = segs[s + 3] - ey;
         if (dx !== 0 || dy !== 0) {
@@ -224,12 +253,29 @@ function polylabel(rings, precision) {
         return dx * dx + dy * dy;
     }
 }
+/**
+ * Makes a search cell with its signed distance and the best distance any point in it could
+ * have.
+ *
+ * @param {number} x - centre x
+ * @param {number} y - centre y
+ * @param {number} h - half the cell's size (0 for a single point)
+ * @param {Array} rings - the shape's outlines
+ * @returns {Object} { x, y, h, d: distance, max: best possible distance }
+ */
 function makeCell(x, y, h, rings) {
     var d = pointToPolygonDist(x, y, rings);
     return { x: x, y: y, h: h, d: d, max: d + h * Math.SQRT2 };
 }
 
-// Signed distance from point to polygon outline (negative = outside).
+/**
+ * Signed distance from point to polygon outline (negative = outside).
+ *
+ * @param {number} x - point x
+ * @param {number} y - point y
+ * @param {Array} rings - the shape's outlines
+ * @returns {number} signed distance
+ */
 function pointToPolygonDist(x, y, rings) {
     var inside = false, minDistSq = Infinity;
     for (var k = 0; k < rings.length; k++) {
@@ -245,6 +291,15 @@ function pointToPolygonDist(x, y, rings) {
     return minDistSq === 0 ? 0 : (inside ? 1 : -1) * Math.sqrt(minDistSq);
 }
 
+/**
+ * Squared distance from a point to a line segment.
+ *
+ * @param {number} px - point x
+ * @param {number} py - point y
+ * @param {Array} a - segment start [x, y]
+ * @param {Array} b - segment end [x, y]
+ * @returns {number} squared distance
+ */
 function segDistSq(px, py, a, b) {
     var x = a[0], y = a[1], dx = b[0] - x, dy = b[1] - y;
     if (dx !== 0 || dy !== 0) {
@@ -256,7 +311,12 @@ function segDistSq(px, py, a, b) {
     return dx * dx + dy * dy;
 }
 
-// Area centroid of the largest ring: a good first guess.
+/**
+ * Area centroid of the largest ring: a good first guess.
+ *
+ * @param {Array} rings - the shape's outlines
+ * @returns {Object} a cell (see makeCell)
+ */
 function centroidCell(rings) {
     var ring = rings[0], bestArea = -1, k, i, j, a, b;
     for (k = 0; k < rings.length; k++) {
@@ -276,8 +336,21 @@ function centroidCell(rings) {
     return makeCell(x / area, y / area, 0, rings);
 }
 
+/**
+ * A priority queue of cells. The cell with the highest max always comes out first.
+ */
 function MaxHeap() { this.data = []; }
+/**
+ * Number of cells in the queue.
+ *
+ * @returns {number} the count
+ */
 MaxHeap.prototype.size = function () { return this.data.length; };
+/**
+ * Adds a cell to the queue.
+ *
+ * @param {Object} item - a cell with a max value
+ */
 MaxHeap.prototype.push = function (item) {
     var d = this.data, pos = d.length;
     d.push(item);
@@ -289,6 +362,11 @@ MaxHeap.prototype.push = function (item) {
     }
     d[pos] = item;
 };
+/**
+ * Removes the cell with the highest max.
+ *
+ * @returns {Object} that cell
+ */
 MaxHeap.prototype.pop = function () {
     var d = this.data, top = d[0], last = d.pop();
     var n = d.length;
@@ -308,15 +386,12 @@ MaxHeap.prototype.pop = function () {
 
 // ---- SVG reading ----
 
-// Returns [{attr: <value of attrName or null>, geoid: <value of idAttrName or null>,
-//           group: <id of the nearest enclosing <g> that has one, or ''>,
-//           rings: [[[x,y],...],...]}, ...]
-// with coordinates in SVG viewport space (every ancestor <g> transform applied).
-// The SVG is read with plain string scanning (indexOf, charCodeAt), not regular
-// expressions: Illustrator's script engine is very slow at running regular
-// expressions over long strings such as a path's "d" data.
-
-// Calls fn(closing, tag, attrs, selfClose) for every <g> and <path> tag, in order.
+/**
+ * Calls fn(closing, tag, attrs, selfClose) for every <g> and <path> tag, in order.
+ *
+ * @param {string} svgText - the SVG file's text
+ * @param {Function} fn - called as fn(closing, tag, attrs, selfClose)
+ */
 function scanSvgTags(svgText, fn) {
     var n = svgText.length, pos = 0;
     while (true) {
@@ -334,11 +409,29 @@ function scanSvgTags(svgText, fn) {
         fn(closing, tag, svgText.substring(q, selfClose ? gt - 1 : gt), selfClose);
         pos = gt + 1;
     }
+    /**
+     * Tests whether a character can be part of a tag name (letters, digits, - _ : .).
+     *
+     * @param {number} c - character code
+     * @returns {boolean} true if it can
+     */
     function isNameChar(c) {   // letters, digits, '-', '_', ':', '.'
         return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95 || c === 58 || c === 46;
     }
 }
 
+/**
+ * Reads every <path> in the SVG, with all group transforms applied, so coordinates are in the
+ * SVG's viewport space. It uses plain string scanning (indexOf, charCodeAt) instead of regular
+ * expressions, because Illustrator's script engine is very slow at running them over long
+ * strings such as a path's "d" data.
+ *
+ * @param {string} svgText - the SVG file's text
+ * @param {string} attrName - attribute holding the label text
+ * @param {string} idAttrName - attribute holding the GEOID
+ * @returns {Array} [{ attr: label text or null, geoid: GEOID or null, group: id of the nearest
+ *   enclosing group that has one, or '', rings }]
+ */
 function readSvgPaths(svgText, attrName, idAttrName) {
     var out = [];
     var stack = [{ m: [1, 0, 0, 1, 0, 0], id: '' }];
@@ -372,11 +465,19 @@ function readSvgPaths(svgText, attrName, idAttrName) {
     return out;
 }
 
-// The choices for the dialog's "Selected district" list, from the SVG's paths:
-// first the STATEFP of the first path (= no district selected), then every
-// distinct GEOID in the file (both groups of a combined SVG, so districts inside
-// a range can be picked), in numeric order, each with its label attribute.
-//   -> [{value: null | '0611', statefp: '06' (first entry only), text: '...'}]
+/**
+ * The choices for the dialog's "Selected district" list, from the SVG's paths:
+ * first the STATEFP of the first path (= no district selected), then every
+ * distinct GEOID in the file (both groups of a combined SVG, so districts inside
+ * a range can be picked), in numeric order, each with its label attribute.
+ *   -> [{value: null | '0611', statefp: '06' (first entry only), text: '...'}]
+ *
+ * @param {string} svgText - the SVG file's text
+ * @param {string} attrName - attribute holding the label text
+ * @param {string} idAttrName - attribute holding the GEOID
+ * @param {string} stateAttrName - attribute holding the state's FIPS code
+ * @returns {Array} [{ value: GEOID or null, statefp (first entry only), text }]
+ */
 function geoidChoices(svgText, attrName, idAttrName, stateAttrName) {
     var first = null, seen = {}, list = [];
     scanSvgTags(svgText, function (closing, tag, attrs) {
@@ -397,8 +498,14 @@ function geoidChoices(svgText, attrName, idAttrName, stateAttrName) {
     return list;
 }
 
-// The value of attribute `name` in a tag's attribute text, or null. The name must
-// start the text or follow whitespace; spaces around '=' are allowed.
+/**
+ * The value of attribute `name` in a tag's attribute text, or null. The name must
+ * start the text or follow whitespace; spaces around '=' are allowed.
+ *
+ * @param {string} attrs - the tag's text after its name
+ * @param {string} name - attribute name, with any prefix
+ * @returns {string|null} the value, or null if the tag doesn't have it
+ */
 function getAttr(attrs, name) {
     var from = 0, n = attrs.length;
     while (true) {
@@ -420,9 +527,21 @@ function getAttr(attrs, name) {
         return v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
                 .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
     }
+    /**
+     * Tests for a space, tab or line break.
+     *
+     * @param {number} c - character code
+     * @returns {boolean} true if it is white space
+     */
     function isSpace(c) { return c === 32 || c === 9 || c === 10 || c === 13; }
 }
-// [a,b,c,d,e,f]: x' = a*x + c*y + e, y' = b*x + d*y + f
+/**
+ * [a,b,c,d,e,f]: x' = a*x + c*y + e, y' = b*x + d*y + f
+ *
+ * @param {Array} m1 - outer matrix [a, b, c, d, e, f]
+ * @param {Array} m2 - inner matrix
+ * @returns {Array} the combined matrix
+ */
 function matMul(m1, m2) {
     return [m1[0] * m2[0] + m1[2] * m2[1],
             m1[1] * m2[0] + m1[3] * m2[1],
@@ -432,6 +551,13 @@ function matMul(m1, m2) {
             m1[1] * m2[4] + m1[3] * m2[5] + m1[5]];
 }
 
+/**
+ * Converts an SVG transform attribute (matrix, translate, scale, rotate, skewX, skewY, in any
+ * combination) to one matrix.
+ *
+ * @param {string|null} s - the attribute's value
+ * @returns {Array|null} [a, b, c, d, e, f], or null if there is no transform
+ */
 function parseTransform(s) {
     if (!s) return null;
     var re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g, m, M = [1, 0, 0, 1, 0, 0];
@@ -454,18 +580,43 @@ function parseTransform(s) {
     return M;
 }
 
-// Path data -> rings. Straight segments are exact; curves and arcs are reduced to
-// their end points (Census boundary files only use straight segments).
+/**
+ * Path data -> rings. Straight segments are exact; curves and arcs are reduced to
+ * their end points (Census boundary files only use straight segments).
+ *
+ * @param {string} d - the path's "d" attribute
+ * @returns {Array} rings, each with at least three [x, y] points
+ */
 function parsePathD(d) {
     var tok = pathTokens(d);
     var i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0, rings = [], ring = null;
     var ARGS = { C: 6, S: 4, Q: 4, T: 2, A: 7 };
+    /**
+     * Tests whether a token is a command letter rather than a number.
+     *
+     * @param {string|number} t - a token
+     * @returns {boolean} true for a command letter
+     */
     function isCmd(t) { return typeof t === 'string'; }
+    /**
+     * Takes the next token, which should be a number.
+     *
+     * @returns {number} the token
+     */
     function num() { return tok[i++]; }
+    /**
+     * Adds a point to the current ring, starting a new ring if none is open.
+     *
+     * @param {number} nx - point x
+     * @param {number} ny - point y
+     */
     function lineTo(nx, ny) {
         if (!ring) ring = [[sx, sy]];
         x = nx; y = ny; ring.push([x, y]);
     }
+    /**
+     * Finishes the current ring and keeps it if it has at least three points.
+     */
     function closeRing() {
         if (ring && ring.length >= 3) rings.push(ring);
         ring = null;
@@ -501,9 +652,14 @@ function parsePathD(d) {
     return rings;
 }
 
-// Path data -> tokens: command letters as strings, numbers as numbers. Numbers
-// follow the SVG grammar: [+-] digits [. digits] [e [+-] digits], or [+-] . digits
-// ("1.5.5" is 1.5 then .5; "1-2" is 1 then -2).
+/**
+ * Path data -> tokens: command letters as strings, numbers as numbers. Numbers
+ * follow the SVG grammar: [+-] digits [. digits] [e [+-] digits], or [+-] . digits
+ * ("1.5.5" is 1.5 then .5; "1-2" is 1 then -2).
+ *
+ * @param {string} d - the path's "d" attribute
+ * @returns {Array} command letters as strings, numbers as numbers
+ */
 function pathTokens(d) {
     var out = [], n = d.length, i = 0;
     while (i < n) {
@@ -538,12 +694,25 @@ function pathTokens(d) {
 }
 // ---- label text ----
 
+/**
+ * Removes leading zeros ("07" becomes "7"); a value of only zeros becomes "0".
+ *
+ * @param {string} s - the digits
+ * @returns {string} the trimmed text
+ */
 function trimZeros(s) {
     s = s.replace(/^0+/, '');
     return s === '' ? '0' : s;
 }
 
-// Label 2: the whole match, optionally without leading zeros.
+/**
+ * Label 2: the whole match, optionally without leading zeros.
+ *
+ * @param {string|null} value - the path's name attribute
+ * @param {RegExp} re - the label 2 regex
+ * @param {boolean} trim - remove leading zeros
+ * @returns {string|null} the label, or null if nothing matched
+ */
 function labelFrom(value, re, trim) {
     if (value === null) return null;
     var m = re.exec(value);
@@ -551,9 +720,15 @@ function labelFrom(value, re, trim) {
     return trim ? trimZeros(m[0]) : m[0];
 }
 
-// Range shape (no GEOID): the whole value, trimmed, e.g. "28-39, 41-47".
-// With exclude (a district number in the range), that number is taken out:
-// "28-39, 41-47" without 42 -> "28-39, 41, 43-47".
+/**
+ * Range shape (no GEOID): the whole value, trimmed, e.g. "28-39, 41-47".
+ * With exclude (a district number in the range), that number is taken out:
+ * "28-39, 41-47" without 42 -> "28-39, 41, 43-47".
+ *
+ * @param {string|null} value - the path's name attribute
+ * @param {number|null} exclude - district number to leave out, or null
+ * @returns {string|null} the label, or null if nothing is left
+ */
 function rangeLabel(value, exclude) {
     if (value === null) return null;
     var s = value.replace(/^\s+|\s+$/g, '');
@@ -569,8 +744,13 @@ function rangeLabel(value, exclude) {
     return kept.length ? formatRange(kept) : null;
 }
 
-// "28-39, 41-47" -> [28, 29, ..., 39, 41, ..., 47], or null if it isn't a list of
-// numbers and ranges.
+/**
+ * "28-39, 41-47" -> [28, 29, ..., 39, 41, ..., 47], or null if it isn't a list of
+ * numbers and ranges.
+ *
+ * @param {string} s - the range text
+ * @returns {Array|null} the numbers, or null if the text isn't a list of numbers and ranges
+ */
 function parseRange(s) {
     var parts = String(s).split(','), nums = [], i, n;
     for (i = 0; i < parts.length; i++) {
@@ -591,7 +771,12 @@ function parseRange(s) {
     return out.length ? out : null;
 }
 
-// Sorted numbers -> "28-39, 41, 43-47"
+/**
+ * Sorted numbers -> "28-39, 41, 43-47"
+ *
+ * @param {Array} nums - sorted district numbers
+ * @returns {string} the range text
+ */
 function formatRange(nums) {
     var out = [], start = nums[0], prev = nums[0];
     for (var i = 1; i <= nums.length; i++) {
@@ -602,14 +787,26 @@ function formatRange(nums) {
     return out.join(', ');
 }
 
-// A range label split at its commas into k lines of balanced length (the longest
-// line as short as possible). Commas stay at line ends:
-// "28-39, 41-45, 47", k = 2 -> ["28-39,", "41-45, 47"]. null if it has < k parts.
+/**
+ * A range label split at its commas into k lines of balanced length (the longest
+ * line as short as possible). Commas stay at line ends:
+ * "28-39, 41-45, 47", k = 2 -> ["28-39,", "41-45, 47"]. null if it has < k parts.
+ *
+ * @param {string} text - the range label
+ * @param {number} k - how many lines to make
+ * @returns {Array|null} the lines, or null if the label has too few parts
+ */
 function rangeLines(text, k) {
     var parts = String(text).split(/\s*,\s*/), n = parts.length, i, j, m;
     if (k <= 1) return [String(text)];
     if (n < k) return null;
-    // length of a line holding parts[i..j-1], with ", " between and a trailing comma
+    /**
+     * length of a line holding parts[i..j-1], with ", " between and a trailing comma
+     *
+     * @param {number} a - first part
+     * @param {number} b - the part after the last
+     * @returns {number} the length
+     */
     function len(a, b) {
         var t = 0;
         for (var q = a; q < b; q++) t += parts[q].length + (q > a ? 2 : 0);
@@ -637,6 +834,13 @@ function rangeLines(text, k) {
     return lines;
 }
 
+/**
+ * Tests whether range text includes a district number.
+ *
+ * @param {string|null} value - the range text
+ * @param {number} n - the district number
+ * @returns {boolean} true if it does
+ */
 function rangeContains(value, n) {
     var nums = value === null ? null : parseRange(value.replace(/^\s+|\s+$/g, ''));
     if (!nums) return false;
@@ -644,17 +848,28 @@ function rangeContains(value, n) {
     return false;
 }
 
-// District number from a GEOID: state FIPS (2 digits) + district ("0646" -> 46).
+/**
+ * District number from a GEOID: state FIPS (2 digits) + district ("0646" -> 46).
+ *
+ * @param {string|null} geoid - the GEOID
+ * @returns {number|null} the number, or null if there is none
+ */
 function districtNumber(geoid) {
     if (!geoid || geoid.length < 3) return null;
     var n = parseInt(geoid.substr(2), 10);
     return isNaN(n) ? null : n;
 }
 
-// Splits the SVG's paths. A "combined" file has a group whose id ends with
-// rangeSuffix: that group is the map. Its other paths (the full set of districts,
-// hidden in Illustrator) only supply a selected district that sits inside a range.
-// Any other file: every path is the map.
+/**
+ * Splits the SVG's paths. A "combined" file has a group whose id ends with
+ * rangeSuffix: that group is the map. Its other paths (the full set of districts,
+ * hidden in Illustrator) only supply a selected district that sits inside a range.
+ * Any other file: every path is the map.
+ *
+ * @param {Array} shapes - from readSvgPaths
+ * @param {string} rangeSuffix - ending of the map group's id
+ * @returns {Object} { map, hidden, rangeGroupId, hiddenGroupId }
+ */
 function splitShapes(shapes, rangeSuffix) {
     var rangeId = null, i;
     var re = new RegExp(rangeSuffix.replace(/([.*+?^${}()|\[\]\\])/g, '\\$1') + '$');
@@ -686,20 +901,43 @@ function splitShapes(shapes, rangeSuffix) {
 //                        parent / child: a path, its label(s) and its leader line
 //                        share this class, e.g. .geoid-0646 { ... } styles all three
 
+/**
+ * Escapes the characters that have a meaning in XML.
+ *
+ * @param {string} s - any text
+ * @returns {string} text that is safe in an element or attribute
+ */
 function escapeXml(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/**
+ * Converts a colour setting to CSS form.
+ *
+ * @param {string} setting - a colour (see parseColor)
+ * @returns {string} such as "#7ea9d6"
+ */
 function hexColor(setting) {
     var c = parseColor(setting), out = '#';
     for (var i = 0; i < 3; i++) out += (c[i] < 16 ? '0' : '') + c[i].toString(16);
     return out;
 }
 
+/**
+ * Formats a number for the SVG, with at most two decimals.
+ *
+ * @param {number} v - the number
+ * @returns {string} the text
+ */
 function fmt(v) { return String(Math.round(v * 100) / 100); }
 
-// css: {defFill, defStroke, defWidth, selFill, selStroke, selWidth,
-//       defLabel, selLabel, fontSize, bold, fontFamily}
+/**
+ * Builds the exported SVG's style block from the colours, widths and font settings.
+ *
+ * @param {Object} css - { defFill, defStroke, defWidth, selFill, selStroke, selWidth,
+ *   defLabel, selLabel, fontSize, bold, fontFamily, shrink, leaderColor, leaderWidth }
+ * @returns {string} the CSS rules
+ */
 function buildCss(css) {
     return [
         '.district { fill: ' + css.defFill + '; stroke: ' + css.defStroke + '; stroke-width: ' + css.defWidth + '; stroke-linejoin: round; }',
@@ -723,16 +961,39 @@ function buildCss(css) {
     ].join('\n    ');
 }
 
-// o: {box: {minX, minY, maxX, maxY} in SVG units, scale: points per SVG unit,
-//     css: buildCss input, title,
-//     paths: [{classes, geoid, name, rings}],          rings in SVG units
-//     labels: [{classes, geoid, name, x, y, lines}],   x/y in SVG units
-//     dots: [{x, y, r}]}                               x/y SVG units, r in points
-// Output is in points (y down), the same size as the map in Illustrator.
+/**
+ * Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole
+ * dots, styled only through classes. Its size is in points, the same as the map in
+ * Illustrator, with y running down.
+ *
+ * @param {Object} o - { box: map bounds in SVG units, scale: points per SVG unit, title, css:
+ *   see buildCss, paths: [{ classes, geoid, name, rings }], labels: [{ classes, geoid, name, x,
+ *   y, lines }], leaders: [{ classes, x1, y1, x2, y2 }], markers: [{ classes, geoid, name, x, y,
+ *   r }], dots: [{ x, y, r }] }; positions are in SVG units, radii in points
+ * @returns {string} the SVG file's text
+ */
 function buildClassedSvg(o) {
     var s = o.scale, b = o.box, w = (b.maxX - b.minX) * s, h = (b.maxY - b.minY) * s, out = [], i, j, k;
+    /**
+     * Converts a source x coordinate to the exported SVG.
+     *
+     * @param {number} x - x in SVG units
+     * @returns {string} x in points, formatted
+     */
     function X(x) { return fmt((x - b.minX) * s); }
+    /**
+     * Converts a source y coordinate to the exported SVG.
+     *
+     * @param {number} y - y in SVG units
+     * @returns {string} y in points, formatted
+     */
     function Y(y) { return fmt((y - b.minY) * s); }
+    /**
+     * Writes an element's data-geoid and data-name attributes, if it has those values.
+     *
+     * @param {Object} it - an item with geoid and name
+     * @returns {string} the attributes, or ''
+     */
     function dataAttrs(it) {
         return (it.geoid ? ' data-geoid="' + escapeXml(it.geoid) + '"' : '') + (it.name ? ' data-name="' + escapeXml(it.name) + '"' : '');
     }
@@ -797,19 +1058,33 @@ function buildClassedSvg(o) {
     return out.join('\n');
 }
 
-// The rings to place shape's label in, once the copied district is drawn on top:
-// if the copied district lies on this shape (its inside point is inside the shape),
-// its rings are added, and the even-odd rule turns them into a hole.
+/**
+ * The rings to place shape's label in, once the copied district is drawn on top:
+ * if the copied district lies on this shape (its inside point is inside the shape),
+ * its rings are added, and the even-odd rule turns them into a hole.
+ *
+ * @param {Object} shape - the shape to label
+ * @param {Object|null} copied - the copied district's shape
+ * @param {Object|null} copiedPoint - a point inside the copied district
+ * @returns {Array} rings
+ */
 function placementRings(shape, copied, copiedPoint) {
     if (!copied || shape === copied || !copiedPoint) return shape.rings;
     if (pointToPolygonDist(copiedPoint.x, copiedPoint.y, shape.rings) <= 0) return shape.rings;
     return shape.rings.concat(copied.rings);
 }
 
-// The selected district's shape and where it came from.
-//   {shape, fromHidden: false}  it is on the map
-//   {shape, fromHidden: true, range: <range shape it falls in or null>}
-//   null                        not in the file
+/**
+ * The selected district's shape and where it came from.
+ *   {shape, fromHidden: false}  it is on the map
+ *   {shape, fromHidden: true, range: <range shape it falls in or null>}
+ *   null                        not in the file
+ *
+ * @param {Object} split - from splitShapes
+ * @param {string} geoid - the selected GEOID
+ * @returns {Object|null} { shape, fromHidden, range, number } (range and number only for a
+ *   hidden district), or null if it isn't in the file
+ */
 function findSelected(split, geoid) {
     var i;
     for (i = 0; i < split.map.length; i++) if (split.map[i].geoid === geoid) return { shape: split.map[i], fromHidden: false };
@@ -824,8 +1099,15 @@ function findSelected(split, geoid) {
     return null;
 }
 
-// Label 1: {first: group 1, second: group 2} ("District", "7"), group 2 optionally
-// without leading zeros. A regex with fewer than two groups gives {first: match}.
+/**
+ * Label 1: {first: group 1, second: group 2} ("District", "7"), group 2 optionally
+ * without leading zeros. A regex with fewer than two groups gives {first: match}.
+ *
+ * @param {string|null} value - the path's name attribute
+ * @param {RegExp} re - the label 1 regex
+ * @param {boolean} trim - remove leading zeros from the second part
+ * @returns {Object|null} { first, second }, or null if nothing matched
+ */
 function label1From(value, re, trim) {
     if (value === null) return null;
     var m = re.exec(value);
@@ -834,8 +1116,17 @@ function label1From(value, re, trim) {
     return { first: m[1], second: trim ? trimZeros(m[2]) : m[2] };
 }
 
-// True when the axis-aligned rectangle centred on (cx, cy) lies wholly inside the
-// shape: its centre is inside and no edge of the shape crosses or enters it.
+/**
+ * True when the axis-aligned rectangle centred on (cx, cy) lies wholly inside the
+ * shape: its centre is inside and no edge of the shape crosses or enters it.
+ *
+ * @param {number} cx - box centre x
+ * @param {number} cy - box centre y
+ * @param {number} halfW - half the box's width
+ * @param {number} halfH - half its height
+ * @param {Array} rings - the shape's outlines
+ * @returns {boolean} true if it fits
+ */
 function rectFits(cx, cy, halfW, halfH, rings) {
     var dist = pointToPolygonDist(cx, cy, rings);
     if (dist <= 0) return false;
@@ -850,9 +1141,16 @@ function rectFits(cx, cy, halfW, halfH, rings) {
     return true;
 }
 
-// The point nearest (px, py) on the edges of the text's line boxes
-// ([{x0, y0, x1, y1}], one per line of text): where a leader line starts, so it
-// meets the text itself rather than the label's frame.
+/**
+ * The point nearest (px, py) on the edges of the text's line boxes
+ * ([{x0, y0, x1, y1}], one per line of text): where a leader line starts, so it
+ * meets the text itself rather than the label's frame.
+ *
+ * @param {number} px - point x
+ * @param {number} py - point y
+ * @param {Array} rects - one { x0, y0, x1, y1 } per line of text
+ * @returns {Array|null} [x, y], or null without boxes
+ */
 function nearestOnRects(px, py, rects) {
     var best = null, bestD = Infinity;
     for (var k = 0; k < rects.length; k++) {
@@ -864,8 +1162,14 @@ function nearestOnRects(px, py, rects) {
     return best;
 }
 
-// Pull a leader's start back from the text by g (toward its end), leaving a small
-// gap between the text and the line. Lines too short for that keep a third.
+/**
+ * Pull a leader's start back from the text by g (toward its end), leaving a small
+ * gap between the text and the line. Lines too short for that keep a third.
+ *
+ * @param {Array} seg - [x1, y1, x2, y2], text end first
+ * @param {number} g - the gap's length
+ * @returns {Array} the shortened leader
+ */
 function gapLeader(seg, g) {
     var dx = seg[2] - seg[0], dy = seg[3] - seg[1], len = Math.sqrt(dx * dx + dy * dy);
     if (!len) return seg;
@@ -873,8 +1177,14 @@ function gapLeader(seg, g) {
     return [seg[0] + dx * t, seg[1] + dy * t, seg[2], seg[3]];
 }
 
-// The final box of each placed label: its chosen version (spot.alt) and size
-// (spot.scale). [{x, y, hw, hh}] in the order of items.
+/**
+ * The final box of each placed label: its chosen version (spot.alt) and size
+ * (spot.scale). [{x, y, hw, hh}] in the order of items.
+ *
+ * @param {Array} items - the labels (see resolveLabels)
+ * @param {Array} spots - their positions, from resolveLabels
+ * @returns {Array} [{ x, y, hw, hh }] in the same order
+ */
 function labelBoxes(items, spots) {
     var r = [];
     for (var k = 0; k < items.length; k++) {
@@ -884,7 +1194,14 @@ function labelBoxes(items, spots) {
     }
     return r;
 }
-// Does the segment cross any of the boxes other than box `self`?
+/**
+ * Does the segment cross any of the boxes other than box `self`?
+ *
+ * @param {Array} seg - [x1, y1, x2, y2]
+ * @param {Array} boxes - from labelBoxes
+ * @param {number} self - index of the box to ignore
+ * @returns {boolean} true if it crosses one
+ */
 function segHitsLabels(seg, boxes, self) {
     for (var k = 0; k < boxes.length; k++) {
         if (k === self) continue;
@@ -894,10 +1211,19 @@ function segHitsLabels(seg, boxes, self) {
     return false;
 }
 
-// Where a leader to (px, py) starts on the text: the nearest point on any line
-// of text (rects: [{x0, y0, x1, y1}]) whose segment to (px, py) crosses no other
-// label box. Also tries the corners and edge midpoints of each line. null if
-// every start would cross a label.
+/**
+ * Where a leader to (px, py) starts on the text: the nearest point on any line
+ * of text (rects: [{x0, y0, x1, y1}]) whose segment to (px, py) crosses no other
+ * label box. Also tries the corners and edge midpoints of each line. null if
+ * every start would cross a label.
+ *
+ * @param {number} px - the leader's end x
+ * @param {number} py - the leader's end y
+ * @param {Array} rects - one box per line of text
+ * @param {Array} boxes - every label's box
+ * @param {number} self - index of this label's box
+ * @returns {Array|null} [x, y], or null if every start crosses a label
+ */
 function textLeaderStart(px, py, rects, boxes, self) {
     var cands = [], k;
     for (k = 0; k < rects.length; k++) {
@@ -923,8 +1249,20 @@ function textLeaderStart(px, py, rects, boxes, self) {
     return best;
 }
 
-// Where (0..1 along it) does the segment from (x1,y1) by (dx,dy) enter the
-// rectangle? null if it misses it.
+/**
+ * Where (0..1 along it) does the segment from (x1,y1) by (dx,dy) enter the
+ * rectangle? null if it misses it.
+ *
+ * @param {number} x1 - segment start x
+ * @param {number} y1 - segment start y
+ * @param {number} dx - segment length in x
+ * @param {number} dy - segment length in y
+ * @param {number} minX - left
+ * @param {number} minY - lower y
+ * @param {number} maxX - right
+ * @param {number} maxY - upper y
+ * @returns {number|null} 0 to 1, or null if it misses
+ */
 function segEnterT(x1, y1, dx, dy, minX, minY, maxX, maxY) {
     var t0 = 0, t1 = 1;
     var p = [-dx, dx, -dy, dy], q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
@@ -939,7 +1277,19 @@ function segEnterT(x1, y1, dx, dy, minX, minY, maxX, maxY) {
     return t0;
 }
 
-// Liang-Barsky: does segment (x1,y1)-(x2,y2) touch the rectangle?
+/**
+ * Liang-Barsky: does segment (x1,y1)-(x2,y2) touch the rectangle?
+ *
+ * @param {number} x1 - start x
+ * @param {number} y1 - start y
+ * @param {number} x2 - end x
+ * @param {number} y2 - end y
+ * @param {number} minX - left
+ * @param {number} minY - lower y
+ * @param {number} maxX - right
+ * @param {number} maxY - upper y
+ * @returns {boolean} true if it does
+ */
 function segHitsRect(x1, y1, x2, y2, minX, minY, maxX, maxY) {
     var dx = x2 - x1, dy = y2 - y1, t0 = 0, t1 = 1;
     var p = [-dx, dx, -dy, dy], q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
@@ -957,15 +1307,25 @@ function segHitsRect(x1, y1, x2, y2, minX, minY, maxX, maxY) {
 
 // ---- parent / child and label collisions ----
 
-// The key that ties a path to its label(s) and leader line: used as a class in
-// the CSS export and as the item name in Illustrator. "geoid-0646" for a
-// district, "range-28-39-41-47" for a range (from its original NAMELSAD).
+/**
+ * The key that ties a path to its label(s) and leader line: used as a class in
+ * the CSS export and as the item name in Illustrator. "geoid-0646" for a
+ * district, "range-28-39-41-47" for a range (from its original NAMELSAD).
+ *
+ * @param {Object} shape - an SVG shape
+ * @returns {string} the key
+ */
 function parentKey(shape) {
     if (shape.geoid !== null && shape.geoid !== undefined) return 'geoid-' + String(shape.geoid).replace(/[^A-Za-z0-9_-]/g, '_');
     return 'range-' + String(shape.attr || '').replace(/[^0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-// Total area of a shape's rings (even-odd: holes subtract).
+/**
+ * Total area of a shape's rings (even-odd: holes subtract).
+ *
+ * @param {Array} rings - the shape's outlines
+ * @returns {number} the area
+ */
 function ringsArea(rings) {
     var total = 0, outer = -1, outerArea = 0;
     for (var k = 0; k < rings.length; k++) {
@@ -980,9 +1340,14 @@ function ringsArea(rings) {
     return Math.abs(total);
 }
 
-// Split a shape's rings into polygons: each outer ring (inside an even number of
-// the shape's other rings) with its holes (rings directly inside it). Returns
-// [{rings: [outer, hole, ...], area}] largest first.
+/**
+ * Split a shape's rings into polygons: each outer ring (inside an even number of
+ * the shape's other rings) with its holes (rings directly inside it). Returns
+ * [{rings: [outer, hole, ...], area}] largest first.
+ *
+ * @param {Array} rings - the shape's outlines
+ * @returns {Array} [{ rings, area }], largest first
+ */
 function splitPolygons(rings) {
     var n = rings.length, depth = [], area = [], k, m;
     for (k = 0; k < n; k++) {
@@ -1007,8 +1372,14 @@ function splitPolygons(rings) {
     return polys;
 }
 
-// A shape's label point: for a shape of several polygons (islands, a district in
-// pieces), the pole of its largest polygon, not of all the pieces together.
+/**
+ * A shape's label point: for a shape of several polygons (islands, a district in
+ * pieces), the pole of its largest polygon, not of all the pieces together.
+ *
+ * @param {Array} rings - the shape's outlines
+ * @param {number} precision - see polylabel
+ * @returns {Object} { x, y, distance }
+ */
 function labelPole(rings, precision) {
     if (prefer_largest_polygon) {
         var polys = splitPolygons(rings);
@@ -1017,8 +1388,15 @@ function labelPole(rings, precision) {
     return polylabel(rings, precision);
 }
 
-// labelPole for an SVG shape, remembered on the shape: an automated batch shares
-// its shapes between runs, so each point is only searched for once.
+/**
+ * labelPole for an SVG shape, remembered on the shape: an automated batch shares
+ * its shapes between runs, so each point is only searched for once.
+ *
+ * @param {Object} shape - the shape that keeps the result
+ * @param {Array} rings - the outlines to use
+ * @param {number} precision - see polylabel
+ * @returns {Object} { x, y, distance }
+ */
 function shapePole(shape, rings, precision) {
     var m = shape.poleMemo;
     if (m && m.rings === rings && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
@@ -1027,13 +1405,28 @@ function shapePole(shape, rings, precision) {
     return pole;
 }
 
-// Is the point inside the rings (even-odd)? Much quicker than the distance.
+/**
+ * Is the point inside the rings (even-odd)? Much quicker than the distance.
+ *
+ * @param {number} x - point x
+ * @param {number} y - point y
+ * @param {Array} rings - the shape's outlines
+ * @returns {boolean} true if inside
+ */
 function insideRings(x, y, rings) {
     var inside = false;
     for (var k = 0; k < rings.length; k++) if (ringContains(rings[k], x, y)) inside = !inside;
     return inside;
 }
 
+/**
+ * Tests whether a point is inside a single ring.
+ *
+ * @param {Array} ring - an array of [x, y] points
+ * @param {number} x - point x
+ * @param {number} y - point y
+ * @returns {boolean} true if inside
+ */
 function ringContains(ring, x, y) {
     var inside = false;
     for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -1043,7 +1436,16 @@ function ringContains(ring, x, y) {
     return inside;
 }
 
-// Does the box (centre cx,cy, half sizes hw,hh) cross any edge of the rings?
+/**
+ * Does the box (centre cx,cy, half sizes hw,hh) cross any edge of the rings?
+ *
+ * @param {number} cx - box centre x
+ * @param {number} cy - box centre y
+ * @param {number} hw - half the box's width
+ * @param {number} hh - half its height
+ * @param {Array} rings - the shape's outlines
+ * @returns {boolean} true if it does
+ */
 function rectTouchesRings(cx, cy, hw, hh, rings) {
     var minX = cx - hw, maxX = cx + hw, minY = cy - hh, maxY = cy + hh;
     for (var k = 0; k < rings.length; k++) {
@@ -1058,33 +1460,41 @@ function rectTouchesRings(cx, cy, hw, hh, rings) {
     return false;
 }
 
-// Place labels so no two overlap.
-//   items: [{x, y: the pole; w, h: label box size; rings: its parent path;
-//            area: parent area; fixed: true for the selected label (placed first)}]
-//   o:     {gap: clear space between labels, maxR: how far to search (map diagonal)}
-// Order: the selected label first, then labels of the smallest paths first (they
-// have the least room), so larger paths' labels are the ones that move.
-// Each label stays on its pole if that spot is clear. The selected label also has
-// to fit inside its path there, or cover no other label's pole spot; if it would,
-// it moves too. Otherwise a label moves to the nearest clear spot, searching
-// outward in rings:
-//   1. a spot where the whole label is inside its path, or else on the path
-//      (its centre inside it), as near as possible;
-//   2. only if the path has no such spot: the nearest clear spot outside, ALWAYS
-//      with a leader line from the label's box to its path.
-// Labels never overlap other labels or leader lines. Returns, per item,
-// {x, y, where: 'pole' | 'inside' | 'boundary' | 'outside' | 'unresolved', leader,
-// crossing: true if no leader route avoided every label} with
-// leader = [x1, y1, x2, y2] (box edge -> point of its path) or null.
-//
-// Goal: the most labels over their own path and the fewest leader lines (not the
-// fewest labels moved). Placement is greedy, so the order matters: a label placed
-// early keeps its spot and later ones work around it. So several orders are
-// tried. After each pass, every label that ended up off its path (with a leader)
-// is promoted to be placed earlier next time, where it can claim room on its own
-// path while its neighbours, which have room to spare, shift within theirs. The
-// best pass wins, scored by: fewest labels off their path, then fewest leaders
-// crossing a label, then the least total movement. o.passes caps the passes (8).
+/**
+ * Place labels so no two overlap.
+ *   items: [{x, y: the pole; w, h: label box size; rings: its parent path;
+ *            area: parent area; fixed: true for the selected label (placed first)}]
+ *   o:     {gap: clear space between labels, maxR: how far to search (map diagonal)}
+ * Order: the selected label first, then labels of the smallest paths first (they
+ * have the least room), so larger paths' labels are the ones that move.
+ * Each label stays on its pole if that spot is clear. The selected label also has
+ * to fit inside its path there, or cover no other label's pole spot; if it would,
+ * it moves too. Otherwise a label moves to the nearest clear spot, searching
+ * outward in rings:
+ *   1. a spot where the whole label is inside its path, or else on the path
+ *      (its centre inside it), as near as possible;
+ *   2. only if the path has no such spot: the nearest clear spot outside, ALWAYS
+ *      with a leader line from the label's box to its path.
+ * Labels never overlap other labels or leader lines. Returns, per item,
+ * {x, y, where: 'pole' | 'inside' | 'boundary' | 'outside' | 'unresolved', leader,
+ * crossing: true if no leader route avoided every label} with
+ * leader = [x1, y1, x2, y2] (box edge -> point of its path) or null.
+ *
+ * Goal: the most labels over their own path and the fewest leader lines (not the
+ * fewest labels moved). Placement is greedy, so the order matters: a label placed
+ * early keeps its spot and later ones work around it. So several orders are
+ * tried. After each pass, every label that ended up off its path (with a leader)
+ * is promoted to be placed earlier next time, where it can claim room on its own
+ * path while its neighbours, which have room to spare, shift within theirs. The
+ * best pass wins, scored by: fewest labels off their path, then fewest leaders
+ * crossing a label, then the least total movement. o.passes caps the passes (8).
+ *
+ * @param {Array} items - [{ x, y: label point, w, h: label size, rings, area, fixed: selected
+ *   label, callout: district shown as a dot, alts: other wrappings, alt: wrapping in use }]
+ * @param {Object} o - { gap, maxR, vertical, obstacles, shrink, minLeader, preferBlank,
+ *   blankReach, passes }
+ * @returns {Array} per label, { x, y, where, leader, scale, alt, crossing }
+ */
 function resolveLabels(items, o) {
     var rank = [], i, best = null, bestScore = null, stale = 0, passes = o.passes || 8;
     for (i = 0; i < items.length; i++) rank.push(0);
@@ -1121,14 +1531,26 @@ function resolveLabels(items, o) {
     return best;
 }
 
-// The font-size steps a label may take: full size, then down to 1 - max
-// (max 0.05 = up to 5% smaller), e.g. [1, 0.975, 0.95].
+/**
+ * The font-size steps a label may take: full size, then down to 1 - max
+ * (max 0.05 = up to 5% smaller), e.g. [1, 0.975, 0.95].
+ *
+ * @param {number} max - most a label may shrink (0.07 = 7%)
+ * @returns {Array} scale factors, largest first
+ */
 function shrinkSteps(max) {
     max = Math.max(0, Math.min(0.5, max || 0));
     return max > 0 ? [1, 1 - max / 2, 1 - max] : [1];
 }
 
-// One greedy placement pass in the given order (see resolveLabels).
+/**
+ * One greedy placement pass in the given order (see resolveLabels).
+ *
+ * @param {Array} items - the labels (see resolveLabels)
+ * @param {Object} o - the options (see resolveLabels)
+ * @param {Array} order - label indexes in the order to place them
+ * @returns {Array} one position per label (see resolveLabels)
+ */
 function resolveLabelsOnce(items, o, order) {
     var gap = o.gap || 0, placed = [], leaders = [], out = [], i;
     for (i = 0; i < items.length; i++) out.push(null);
@@ -1139,6 +1561,15 @@ function resolveLabelsOnce(items, o, order) {
         placed.push({ x: ob.x, y: ob.y, hw: ob.hw, hh: ob.hh, idx: -1, obstacle: true });
     }
 
+    /**
+     * Tests whether a box is clear of every placed label, obstacle and leader.
+     *
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if clear
+     */
     function clear(cx, cy, hw, hh) {
         var k;
         for (k = 0; k < placed.length; k++) {
@@ -1151,6 +1582,12 @@ function resolveLabelsOnce(items, o, order) {
         }
         return true;
     }
+    /**
+     * Tests whether a leader crosses any label placed so far.
+     *
+     * @param {Array} seg - [x1, y1, x2, y2]
+     * @returns {boolean} true if it does
+     */
     function leaderCrossesLabels(seg) {
         for (var k = 0; k < placed.length; k++) {
             var p = placed[k];
@@ -1159,17 +1596,43 @@ function resolveLabelsOnce(items, o, order) {
         }
         return false;
     }
-    // From the edge of the box at (cx, cy) to the pole; null if the box covers it.
+    /**
+     * From the edge of the box at (cx, cy) to the pole; null if the box covers it.
+     *
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {number} px - end x
+     * @param {number} py - end y
+     * @returns {Array|null} [x1, y1, x2, y2], or null if the box covers the point
+     */
     function leaderFor(cx, cy, hw, hh, px, py) {
         var dx = px - cx, dy = py - cy;
         var s = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
         if (s >= 1) return null;
         return [cx + dx * s, cy + dy * s, px, py];
     }
-    // Points of the parent path a leader may end on: the pole, and a grid of
-    // points inside the path that no label covers (when a label sits on the pole).
+    /**
+     * Points of the parent path a leader may end on: the pole, and a grid of
+     * points inside the path that no label covers (when a label sits on the pole).
+     *
+     * @param {Object} it - the label
+     * @param {number} bx0 - left of the district's bounds
+     * @param {number} by0 - lower y of the bounds
+     * @param {number} bx1 - right of the bounds
+     * @param {number} by1 - upper y of the bounds
+     * @returns {Array} up to 60 [x, y, squared distance]
+     */
     function freePoints(it, bx0, by0, bx1, by1) {
         var pts = [], n = 30, k;
+        /**
+         * Tests whether a placed label covers a point.
+         *
+         * @param {number} px - point x
+         * @param {number} py - point y
+         * @returns {boolean} true if covered
+         */
         function covered(px, py) {
             for (k = 0; k < placed.length; k++) {
                 var p = placed[k];
@@ -1198,8 +1661,17 @@ function resolveLabelsOnce(items, o, order) {
         pts.sort(function (a, b) { return a[2] - b[2]; });
         return pts.slice(0, 60);
     }
-    // Shortest leader from the box at (cx, cy) to one of those points that crosses
-    // no label; null if there is none.
+    /**
+     * Shortest leader from the box at (cx, cy) to one of those points that crosses
+     * no label; null if there is none.
+     *
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {Array} free - possible end points, from freePoints
+     * @returns {Array|null} the leader, or null if there is none
+     */
     function cleanLeader(cx, cy, hw, hh, free) {
         var best = null, bestLen = Infinity;
         for (var f = 0; f < free.length; f++) {
@@ -1210,9 +1682,18 @@ function resolveLabelsOnce(items, o, order) {
         }
         return best;
     }
-    // Nearest clear spot when no leader can avoid every label: a leader is still
-    // drawn (a label off its path always has one), to the nearest free point of
-    // its path, or to the pole.
+    /**
+     * Nearest clear spot when no leader can avoid every label: a leader is still
+     * drawn (a label off its path always has one), to the nearest free point of
+     * its path, or to the pole.
+     *
+     * @param {Array} c - the spot [x, y]
+     * @param {Object} it - the label
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {Array} free - possible end points
+     * @returns {Object} a position marked crossing
+     */
     function fallbackOutside(c, it, hw, hh, free) {
         var sg = null, f;
         for (f = 0; f < free.length && !sg; f++) sg = leaderFor(c[0], c[1], hw, hh, free[f][0], free[f][1]);
@@ -1222,13 +1703,30 @@ function resolveLabelsOnce(items, o, order) {
     // Extra obstacles while placing the selected label: the other labels' boxes
     // at their poles, so the selected label doesn't push them off their paths.
     var reserved = [];
-    // Is the leader's end far enough from the label's box (nearest point, where
-    // the drawn line will start) to show a readable line?
+    /**
+     * Is the leader's end far enough from the label's box (nearest point, where
+     * the drawn line will start) to show a readable line?
+     *
+     * @param {Array} sg - the leader
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if it is
+     */
     function longEnough(sg, cx, cy, hw, hh) {
         if (!o.minLeader) return true;
         var dx = Math.max(0, Math.abs(sg[2] - cx) - hw), dy = Math.max(0, Math.abs(sg[3] - cy) - hh);
         return Math.sqrt(dx * dx + dy * dy) >= o.minLeader;
     }
+    /**
+     * Tests whether a leader crosses any reserved spot. A spot that contains the leader's own
+     * end is ignored, because it can't be avoided.
+     *
+     * @param {Array} sg - the leader
+     * @param {Array} boxes - reserved spots { x, y, hw, hh }
+     * @returns {boolean} true if it does
+     */
     function segHitsBoxes(sg, boxes) {
         for (var k = 0; k < boxes.length; k++) {
             var p = boxes[k], g = gap / 2;
@@ -1238,6 +1736,16 @@ function resolveLabelsOnce(items, o, order) {
         }
         return false;
     }
+    /**
+     * Tests whether a box keeps the required gap from a list of boxes.
+     *
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {Array} boxes - boxes { x, y, hw, hh }
+     * @returns {boolean} true if clear
+     */
     function clearOf(cx, cy, hw, hh, boxes) {
         for (var k = 0; k < boxes.length; k++) {
             var p = boxes[k];
@@ -1249,6 +1757,15 @@ function resolveLabelsOnce(items, o, order) {
     // Does a box cover any filled (drawn) district path? The drawn paths are the
     // shapes of all labels except callouts (whose district shows only as a dot).
     var mapShapes = null;
+    /**
+     * Tests whether a box covers any drawn district, to find blank areas for a callout label.
+     *
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if it does
+     */
     function overMap(cx, cy, hw, hh) {
         if (!mapShapes) {
             mapShapes = [];
@@ -1271,7 +1788,14 @@ function resolveLabelsOnce(items, o, order) {
         }
         return false;
     }
-    // Place one label at the given size (half width/height): returns {res, hw, hh}.
+    /**
+     * Place one label at the given size (half width/height): returns {res, hw, hh}.
+     *
+     * @param {Object} it - the label
+     * @param {number} hw0 - half its full width
+     * @param {number} hh0 - half its full height
+     * @returns {Object} { res: the position, hw, hh: half sizes used }
+     */
     function placeOne(it, hw0, hh0) {
             var hw = hw0, hh = hh0, res = null, steps = shrinkSteps(o.shrink), poleScale = null, minScale = steps[steps.length - 1];
             if (!it.callout) {
@@ -1424,12 +1948,12 @@ function resolveLabelsOnce(items, o, order) {
     chooseWraps();
     return out;
 
-    // ---- Unwrapping: a label still on several lines (it.alts: the same text on
-    // 1, 2, ... lines, fewest first; res.alt or it.alt = the version in use) goes
-    // back to the version with the fewest lines that, at its spot and size, keeps
-    // it clear of every label and leader and keeps it as good: inside its path
-    // stays inside, a label that fit its path keeps fitting, the selected label
-    // keeps clear of the other labels' spots, and a leader stays clean.
+    /**
+     * Unwraps labels after placement. A label on several lines goes back to the version with
+     * the fewest lines that stays clear of every label and leader at its spot and is placed at
+     * least as well: a label that fitted its district still fits, the selected label still
+     * avoids the others, and a leader stays clean.
+     */
     function chooseWraps() {
         for (var x = 0; x < items.length; x++) {
             var it = items[x], res = out[x];
@@ -1466,7 +1990,16 @@ function resolveLabelsOnce(items, o, order) {
             }
         }
     }
-    // Clear of every label and leader except label x's own.
+    /**
+     * Clear of every label and leader except label x's own.
+     *
+     * @param {number} x - index of the label to ignore
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if clear
+     */
     function clearExcept(x, cx, cy, hw, hh) {
         var k;
         for (k = 0; k < placed.length; k++) {
@@ -1481,6 +2014,13 @@ function resolveLabelsOnce(items, o, order) {
         }
         return true;
     }
+    /**
+     * Tests whether a leader crosses any label except its own.
+     *
+     * @param {Array} seg - the leader
+     * @param {number} x - index of its label
+     * @returns {boolean} true if it does
+     */
     function leaderCrossesOthers(seg, x) {
         for (var k = 0; k < placed.length; k++) {
             var p = placed[k];
@@ -1490,12 +2030,14 @@ function resolveLabelsOnce(items, o, order) {
         return false;
     }
     // ---- Repair: bring labels with a leader back onto their own path. ----
-    // For each label off its path, try spots on its own path (centre inside it,
-    // nearest the pole first) that only overlap labels which are themselves on
-    // their paths. Those labels are lifted, this one is placed, and each lifted
-    // label must find another clear spot on ITS own path; if any can't, the
-    // change is undone. Each success removes one leader line and moves no other
-    // label off its path.
+    /**
+     * For each label off its path, try spots on its own path (centre inside it,
+     * nearest the pole first) that only overlap labels which are themselves on
+     * their paths. Those labels are lifted, this one is placed, and each lifted
+     * label must find another clear spot on ITS own path; if any can't, the
+     * change is undone. Each success removes one leader line and moves no other
+     * label off its path.
+     */
     function repairLeaders() {
         for (var round = 0; round < 3; round++) {
             var improved = false;
@@ -1506,6 +2048,11 @@ function resolveLabelsOnce(items, o, order) {
             if (!improved) break;
         }
     }
+    /**
+     * Takes labels and their leaders off the map while a repair is tried.
+     *
+     * @param {Array} idxs - indexes of the labels
+     */
     function lift(idxs) {
         var keep = [], k, set = {};
         for (k = 0; k < idxs.length; k++) set['i' + idxs[k]] = true;
@@ -1514,12 +2061,24 @@ function resolveLabelsOnce(items, o, order) {
         for (k = 0; k < leaders.length; k++) if (!set['i' + leaders[k].idx]) keep.push(leaders[k]);
         leaders = keep;
     }
+    /**
+     * Puts a label on the map at a position and records it.
+     *
+     * @param {number} idx - the label's index
+     * @param {Object} res - its position
+     */
     function put(idx, res) {
         var it = items[idx];
         placed.push({ x: res.x, y: res.y, hw: it.w / 2, hh: it.h / 2, idx: idx });
         if (res.leader) { res.leader.idx = idx; leaders.push(res.leader); }
         out[idx] = res;
     }
+    /**
+     * Gets the bounds of a label's district, worked out once.
+     *
+     * @param {Object} it - the label
+     * @returns {Array} [min x, min y, max x, max y]
+     */
     function bbox(it) {   // of the label's path; kept on the item for later passes
         if (it.bounds) return it.bounds;
         var b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -1530,8 +2089,13 @@ function resolveLabelsOnce(items, o, order) {
         }
         return (it.bounds = b);
     }
-    // Spots whose centre is inside the label's own path, nearest the pole first
-    // (sideways distance preferred, as in the main search).
+    /**
+     * Spots whose centre is inside the label's own path, nearest the pole first
+     * (sideways distance preferred, as in the main search).
+     *
+     * @param {Object} it - the label
+     * @returns {Array} up to 150 [x, y, weighted squared distance]
+     */
     function pathSpots(it) {
         if (it.spots) return it.spots;
         var b = bbox(it), hw = it.w / 2, hh = it.h / 2, vw = Math.max(1, o.vertical || 1);
@@ -1545,11 +2109,29 @@ function resolveLabelsOnce(items, o, order) {
         pts.sort(function (a, c) { return a[2] - c[2]; });
         return (it.spots = pts.slice(0, 150));
     }
+    /**
+     * Describes a spot on a label's own district: on its point, wholly inside, or partly
+     * inside.
+     *
+     * @param {Object} it - the label
+     * @param {number} cx - spot x
+     * @param {number} cy - spot y
+     * @returns {Object} a position without a leader
+     */
     function onPathRes(it, cx, cy) {
         var hw = it.w / 2, hh = it.h / 2;
         var where = (cx === it.x && cy === it.y) ? 'pole' : (rectFits(cx, cy, hw, hh, it.rings) ? 'inside' : 'boundary');
         return { x: cx, y: cy, where: where, leader: null };
     }
+    /**
+     * Tests whether a box is clear of every leader.
+     *
+     * @param {number} cx - box centre x
+     * @param {number} cy - box centre y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if clear
+     */
     function clearOfLeaders(cx, cy, hw, hh) {
         for (var k = 0; k < leaders.length; k++) {
             var l = leaders[k];
@@ -1557,13 +2139,25 @@ function resolveLabelsOnce(items, o, order) {
         }
         return true;
     }
-    // The nearest clear spot on the label's own path, or null.
+    /**
+     * The nearest clear spot on the label's own path, or null.
+     *
+     * @param {number} idx - the label's index
+     * @returns {Object|null} a position, or null if there is none
+     */
     function clearPathSpot(idx) {
         var it = items[idx], spots = pathSpots(it);
         for (var s = 0; s < spots.length; s++)
             if (clear(spots[s][0], spots[s][1], it.w / 2, it.h / 2)) return onPathRes(it, spots[s][0], spots[s][1]);
         return null;
     }
+    /**
+     * Tries to move one label back onto its district, shifting up to three neighbours.
+     * Everything is put back if any of them can't be placed.
+     *
+     * @param {number} x - the label's index
+     * @returns {boolean} true if it worked
+     */
     function tryRepair(x) {
         var it = items[x], hw = it.w / 2, hh = it.h / 2, spots = pathSpots(it);
         for (var s = 0; s < spots.length; s++) {
@@ -1602,7 +2196,12 @@ function resolveLabelsOnce(items, o, order) {
 
 // ---- styles ----
 
-// 'black' | 'white' | '7ea9d6' | '#7ea9d6' | 'abc' -> [r, g, b]
+/**
+ * 'black' | 'white' | '7ea9d6' | '#7ea9d6' | 'abc' -> [r, g, b]
+ *
+ * @param {string} s - the setting
+ * @returns {Array} [red, green, blue], each 0 to 255
+ */
 function parseColor(s) {
     var named = { black: '000000', white: 'ffffff' };
     var v = String(s).replace(/^\s+|\s+$/g, '').toLowerCase();
@@ -1613,11 +2212,29 @@ function parseColor(s) {
     return [parseInt(v.substr(0, 2), 16), parseInt(v.substr(2, 2), 16), parseInt(v.substr(4, 2), 16)];
 }
 
-// 'auto' stroke widths, from the map's width in points: thin enough not to swallow
-// small districts, thick enough to read. A 600 pt map gets 0.4 pt borders, with the
-// selected district at twice that so its outline stands out.
+/**
+ * Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt map, at least
+ * 0.45 pt), and twice that for the selected district so its outline stands out.
+ *
+ * @param {number} mapWidthPt - the map's width in points
+ * @returns {Object} { def, sel } in points
+ */
 function autoStrokeWidths(mapWidthPt) {
+    /**
+     * Limits a number to a range. No code calls it at present.
+     *
+     * @param {number} v - the number
+     * @param {number} lo - lowest allowed
+     * @param {number} hi - highest allowed
+     * @returns {number} the limited number
+     */
     function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+    /**
+     * Rounds a width to the nearest 0.05 pt.
+     *
+     * @param {number} v - the width
+     * @returns {number} the rounded width
+     */
     function round(v) { return Math.round(v * 20) / 20; } // nearest 0.05 pt
     // No upper limit: borders keep the same weight relative to the map, however
     // large Illustrator made it on import.
@@ -1625,12 +2242,25 @@ function autoStrokeWidths(mapWidthPt) {
     return { def: def, sel: round(def * 2) };
 }
 
-// 'auto' sizes that grow with the map, so labels read the same whatever size
-// Illustrator gave the map when it opened the SVG (FME SVGs often open several
-// thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
-// 1.5 pt dot and 0.25 pt polylabel precision. The PNG gets png_width_px pixels.
+/**
+ * 'auto' sizes that grow with the map, so labels read the same whatever size
+ * Illustrator gave the map when it opened the SVG (FME SVGs often open several
+ * thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
+ * 1.5 pt dot and 0.25 pt polylabel precision. The PNG gets png_width_px pixels.
+ *
+ * @param {number} mapWidthPt - the map's width in points
+ * @param {number} pngWidthPx - wanted PNG width in pixels
+ * @returns {Object} { font, dot, precision } in points and pngScale in percent
+ */
 function autoLabelSizes(mapWidthPt, pngWidthPx) {
     var k = mapWidthPt / 600;
+    /**
+     * Rounds a size to a multiple of a step, and to at least one step.
+     *
+     * @param {number} v - the size
+     * @param {number} step - the step
+     * @returns {number} the rounded size
+     */
     function r(v, step) { return Math.max(step, Math.round(v / step) * step); }
     return {
         font: r(12.75 * k, 0.5),
@@ -1640,21 +2270,41 @@ function autoLabelSizes(mapWidthPt, pngWidthPx) {
     };
 }
 
-// A size setting: 'auto' (or blank) -> the auto value, else the number given.
+/**
+ * A size setting: 'auto' (or blank) -> the auto value, else the number given.
+ *
+ * @param {string|number} setting - 'auto' or a number
+ * @param {number} auto - the value 'auto' stands for
+ * @returns {number} the size
+ */
 function sizeFrom(setting, auto) {
     if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
     var v = parseFloat(setting);
     return isNaN(v) || v <= 0 ? auto : v;
 }
 
+/**
+ * Resolves a border width setting. Unlike sizeFrom, it accepts 0 (no border).
+ *
+ * @param {string|number} setting - 'auto' or a number
+ * @param {number} auto - the value 'auto' stands for
+ * @returns {number} the width in points
+ */
 function strokeWidthFrom(setting, auto) {
     if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
     var n = parseFloat(setting);
     return isNaN(n) ? auto : n;
 }
 
-// Index of the SVG shape whose bounds (in document points, [L, T, R, B]) best match
-// gb, or -1 if none is within tol on every side.
+/**
+ * Index of the SVG shape whose bounds (in document points, [L, T, R, B]) best match
+ * gb, or -1 if none is within tol on every side.
+ *
+ * @param {Array} gb - the path's bounds [left, top, right, bottom]
+ * @param {Array} shapeBounds - every shape's bounds in document points
+ * @param {number} tol - largest difference allowed on any side
+ * @returns {number} the shape's index, or -1
+ */
 function matchShape(gb, shapeBounds, tol) {
     var best = -1, bestErr = Infinity;
     for (var i = 0; i < shapeBounds.length; i++) {
@@ -1671,7 +2321,11 @@ function matchShape(gb, shapeBounds, tol) {
     var runStart = new Date().getTime(), timeMarks = [], timeLast = runStart, redrawCount = 0, dialogSeconds = 0;
     var doc = app.activeDocument;
     var auto = !!(preset && preset.automated);
-    // A problem that ends the run: an alert, or (automated) an error for the driver.
+    /**
+     * A problem that ends the run: an alert, or (automated) an error for the driver.
+     *
+     * @param {string} msg - the message
+     */
     function say(msg) {
         if (auto) throw { polylabelAbort: true, message: msg };
         alert(msg);
@@ -1785,6 +2439,13 @@ function matchShape(gb, shapeBounds, tol) {
             'earlier labels), cancel, select only the map shapes and run again.\n\nContinue anyway?')) return;
     }
     var scale = (scaleX + scaleY) / 2;
+    /**
+     * Converts an SVG point to a point in the document.
+     *
+     * @param {number} x - x in SVG units
+     * @param {number} y - y in SVG units
+     * @returns {Array} [x, y] in points
+     */
     function toAI(x, y) { return [ab[0] + (x - sb.minX) * scale, ab[1] - (y - sb.minY) * scale]; }
 
     var black = new RGBColor(); black.red = 0; black.green = 0; black.blue = 0;
@@ -1812,6 +2473,12 @@ function matchShape(gb, shapeBounds, tol) {
             width: strokeWidthFrom(selected_path_stroke_width, autoWidths.sel)
         }
     }; } catch (eStyle) { say('Check the SETTINGS block at the top of the script.\n' + eStyle.message); return; }
+    /**
+     * Tests whether a shape is the selected district.
+     *
+     * @param {Object} shape - an SVG shape
+     * @returns {boolean} true if it is
+     */
     function isSelected(shape) { return opts.geoid !== null && shape.geoid !== null && shape.geoid === opts.geoid; }
 
     // Colour the map paths. Each SVG <path> came in as one path or compound path;
@@ -1922,9 +2589,14 @@ function matchShape(gb, shapeBounds, tol) {
             name: selInfo.shape.attr, x: mPole.x, y: mPole.y, r: mR });
     }
 
-    // The map as it is after the copy: the range path is the subtracted path read
-    // back from the document. If the subtraction didn't happen, the copied
-    // district's area is left out as a hole.
+    /**
+     * The map as it is after the copy: the range path is the subtracted path read
+     * back from the document. If the subtraction didn't happen, the copied
+     * district's area is left out as a hole.
+     *
+     * @param {Object} shape - an SVG shape
+     * @returns {Array} rings
+     */
     function ringsAfterCopy(shape) {
         return (cutRings && selInfo && shape === selInfo.range) ? cutRings
             : placementRings(shape, copiedShape, copiedPoint);
@@ -2292,8 +2964,13 @@ function matchShape(gb, shapeBounds, tol) {
 
     // ---------- helpers ----------
 
-    // Is this file a complete PNG? Checks the signature, the IHDR header and the
-    // IEND trailer; returns { ok, width, height, problem }.
+    /**
+     * Is this file a complete PNG? Checks the signature, the IHDR header and the
+     * IEND trailer; returns { ok, width, height, problem }.
+     *
+     * @param {File} f - the file
+     * @returns {Object} { ok, width, height }, or { ok: false, problem }
+     */
     function pngInfo(f) {
         if (!f.exists) return { ok: false, problem: 'no file was written' };
         f.encoding = 'BINARY';
@@ -2307,24 +2984,51 @@ function matchShape(gb, shapeBounds, tol) {
         for (var i = 0; i < 8; i++) if (head.charCodeAt(i) !== sig[i]) return { ok: false, problem: 'not a PNG signature' };
         if (head.substr(12, 4) !== 'IHDR') return { ok: false, problem: 'no PNG header' };
         if (tail.substr(4, 4) !== 'IEND') return { ok: false, problem: 'file is cut short (no PNG end marker)' };
+        /**
+         * Reads a four-byte whole number from binary text.
+         *
+         * @param {string} s - the text
+         * @param {number} o - position of its first byte
+         * @returns {number} the value
+         */
         function u32(s, o) { return ((s.charCodeAt(o) << 24) >>> 0) + (s.charCodeAt(o + 1) << 16) + (s.charCodeAt(o + 2) << 8) + s.charCodeAt(o + 3); }
         var w = u32(head, 16), h = u32(head, 20);
         if (!w || !h) return { ok: false, problem: 'image is 0 pixels' };
         return { ok: true, width: w, height: h };
     }
 
-    // Illustrator lays out text lazily: until a redraw, a frame's bounds (and the
-    // screen, and an export) can still show it at its default size. Redraws are
-    // the slow part of a run, so they are counted for the timing summary.
+    /**
+     * Illustrator lays out text lazily: until a redraw, a frame's bounds (and the
+     * screen, and an export) can still show it at its default size. Redraws are
+     * the slow part of a run, so they are counted for the timing summary.
+     */
     function redraw() { app.redraw(); redrawCount++; }
 
-    // A new point-text label (lines separated by \r), every line centred. It is
-    // not laid out yet: measure it only after a redraw. font: a TextFont or null.
+    /**
+     * A new point-text label (lines separated by \r), every line centred. It is
+     * not laid out yet: measure it only after a redraw. font: a TextFont or null.
+     *
+     * @param {Layer} layer - where to put it
+     * @param {string} text - the label, with lines separated by \r
+     * @param {number} size - font size in points
+     * @param {RGBColor} color - text colour
+     * @param {TextFont|null} font - the font, or null for the default
+     * @returns {TextFrame} the new label
+     */
     function newLabelFrame(layer, text, size, color, font) {
         var tf = layer.textFrames.add();
         setFrameText(tf, text, size, color, font);
         return tf;
     }
+    /**
+     * Sets a label's text, font, size, colour and centring.
+     *
+     * @param {TextFrame} tf - the label
+     * @param {string} text - its text, with lines separated by \r
+     * @param {number} size - font size in points
+     * @param {RGBColor} color - text colour
+     * @param {TextFont|null} font - the font, or null to leave it
+     */
     function setFrameText(tf, text, size, color, font) {
         tf.contents = text;
         if (font) tf.textRange.characterAttributes.textFont = font;
@@ -2333,23 +3037,48 @@ function matchShape(gb, shapeBounds, tol) {
         tf.textRange.paragraphAttributes.justification = Justification.CENTER;
     }
 
-    // Does a label of this size (SVG units) fit inside its shape at its pole?
+    /**
+     * Does a label of this size (SVG units) fit inside its shape at its pole?
+     *
+     * @param {Object} sz - { w, h } in SVG units
+     * @param {Object} lrec - the label's record, with pole and rings
+     * @returns {boolean} true if it fits
+     */
     function sizeFits(sz, lrec) {
         return rectFits(lrec.pole.x, lrec.pole.y, sz.w / 2, sz.h / 2, lrec.rings);
     }
+    /**
+     * Length of a box's diagonal, used to pick the most compact wrapping.
+     *
+     * @param {Object} sz - { w, h }
+     * @returns {number} the length
+     */
     function sizeDiag(sz) { return Math.sqrt(sz.w * sz.w + sz.h * sz.h); }
 
-    // Timing: seconds spent in each step of the run, for the summary.
-    // Leave time spent waiting in a dialog (since t0) out of the step being timed.
+    /**
+     * Leaves time spent waiting in a dialog out of the step being timed.
+     *
+     * @param {number} t0 - when the dialog opened, in milliseconds
+     */
     function skipTime(t0) {
         var waited = new Date().getTime() - t0;
         dialogSeconds += waited / 1000; timeLast += waited;
     }
+    /**
+     * Ends a timed step and records how long it took.
+     *
+     * @param {string} step - the step's name in the summary
+     */
     function markTime(step) {
         var now = new Date().getTime();
         timeMarks.push({ step: step, s: (now - timeLast) / 1000 });
         timeLast = now;
     }
+    /**
+     * Writes the summary's timing line.
+     *
+     * @returns {string} the line, starting with a line break
+     */
     function timingNote() {
         var parts = [], total = 0;
         for (var t = 0; t < timeMarks.length; t++) {
@@ -2362,6 +3091,12 @@ function matchShape(gb, shapeBounds, tol) {
     // Bold font for label 1, looked up once: the Bold style of the font new text
     // gets in this document, else Myriad Pro Bold, else Arial Bold.
     var boldFontCache;
+    /**
+     * Finds the bold font for label 1, once per run: the bold style of the document's text
+     * font, then Myriad Pro Bold, then Arial Bold.
+     *
+     * @returns {TextFont|null} the font, or null for the regular one
+     */
     function label1Font() {
         if (!label_1_bold) return null;
         if (boldFontCache !== undefined) return boldFontCache;
@@ -2388,12 +3123,21 @@ function matchShape(gb, shapeBounds, tol) {
         return boldFontCache;
     }
 
-    // Every group and layer (sublayers included) in the document. Depending on the
-    // Illustrator version and how the file was opened, an SVG <g id> can arrive as a
-    // group or as a (sub)layer.
+    /**
+     * Every group and layer (sublayers included) in the document. Depending on the
+     * Illustrator version and how the file was opened, an SVG <g id> can arrive as a
+     * group or as a (sub)layer.
+     *
+     * @returns {Array} groups first, then layers
+     */
     function allContainers() {
         var out = [], i;
         for (i = 0; i < doc.groupItems.length; i++) if (!inScriptLayer(doc.groupItems[i])) out.push(doc.groupItems[i]);
+        /**
+         * Adds each layer and its sublayers to the list, skipping the script's own.
+         *
+         * @param {Layers} layers - the layers to go through
+         */
         (function addLayers(layers) {
             for (var j = 0; j < layers.length; j++) {
                 if (layers[j].name.indexOf(LAYER_PREFIX) === 0) continue;
@@ -2404,17 +3148,32 @@ function matchShape(gb, shapeBounds, tol) {
         return out;
     }
 
-    // Illustrator escapes some characters in names as _xHH_ and adds _1_, _2_ ...
-    // to duplicates; compare without those and without case.
+    /**
+     * Illustrator escapes some characters in names as _xHH_ and adds _1_, _2_ ...
+     * to duplicates; compare without those and without case.
+     *
+     * @param {string} n - a layer or group name
+     * @returns {string} the simplified name
+     */
     function normName(n) {
         return String(n).replace(/_x([0-9A-Fa-f]{2,4})_/g, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
             .replace(/_\d+_$/, '').replace(/^\s+|\s+$/g, '').toLowerCase();
     }
 
-    // Shape count of a container, the way the SVG counts it: ignores this script's
-    // own copied/cut items, counts its hidden range backup (the original path).
+    /**
+     * Shape count of a container, the way the SVG counts it: ignores this script's
+     * own copied/cut items, counts its hidden range backup (the original path).
+     *
+     * @param {GroupItem|Layer} c - the container
+     * @returns {number} the count
+     */
     function shapeCount(c) {
         var n = 0;
+        /**
+         * Counts the shapes among some items, looking inside groups.
+         *
+         * @param {PageItems} items - the items
+         */
         (function walk(items) {
             for (var i = 0; i < items.length; i++) {
                 var it = items[i];
@@ -2428,9 +3187,16 @@ function matchShape(gb, shapeBounds, tol) {
         return n;
     }
 
-    // The document's group (or layer) for an SVG group: by name first, then, if
-    // Illustrator dropped or changed the name, the one container holding exactly
-    // as many shapes as the SVG group (excluding `not`).
+    /**
+     * The document's group (or layer) for an SVG group: by name first, then, if
+     * Illustrator dropped or changed the name, the one container holding exactly
+     * as many shapes as the SVG group (excluding `not`).
+     *
+     * @param {string} name - the SVG group's id
+     * @param {number} count - how many shapes it holds
+     * @param {Object|null} not - a container to leave out
+     * @returns {GroupItem|Layer|null} the container, or null if none or several match
+     */
     function findGroup(name, count, not) {
         var cs = allContainers(), want = normName(name), i;
         for (i = 0; i < cs.length; i++) if (cs[i] !== not && normName(cs[i].name) === want) return cs[i];
@@ -2443,15 +3209,33 @@ function matchShape(gb, shapeBounds, tol) {
         return hits.length === 1 ? hits[0] : null;
     }
 
+    /**
+     * Tests whether an item sits somewhere inside a container.
+     *
+     * @param {Object} item - a group, layer or path
+     * @param {Object} container - a group or layer
+     * @returns {boolean} true if it does
+     */
     function isInside(item, container) {
         for (var p = item.parent; p && p.typename !== 'Document'; p = p.parent) if (p === container) return true;
         return false;
     }
 
+    /**
+     * Hides or shows a group or layer.
+     *
+     * @param {GroupItem|Layer} c - the container
+     * @param {boolean} hide - true to hide it
+     */
     function setContainerHidden(c, hide) {
         if (c.typename === 'Layer') c.visible = !hide; else c.hidden = hide;
     }
 
+    /**
+     * Lists up to 12 groups and layers, for the "could not find the map group" message.
+     *
+     * @returns {string} one line each, with shape counts
+     */
     function containerNames() {
         var cs = allContainers(), names = [];
         for (var i = 0; i < cs.length && names.length < 12; i++)
@@ -2459,7 +3243,13 @@ function matchShape(gb, shapeBounds, tol) {
         return names.join('\n');
     }
 
-    // Items under group (at any depth) whose name starts with prefix.
+    /**
+     * Items under group (at any depth) whose name starts with prefix.
+     *
+     * @param {GroupItem|Layer} group - where to look
+     * @param {string} prefix - the text
+     * @param {Array} out - receives the items
+     */
     function findNamed(group, prefix, out) {
         for (var i = 0; i < group.pageItems.length; i++) {
             var it = group.pageItems[i];
@@ -2468,22 +3258,45 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Finds an item's position in a list.
+     *
+     * @param {Array} list - the list
+     * @param {Object} item - the item
+     * @returns {number} its index, or -1
+     */
     function indexIn(list, item) {
         for (var i = 0; i < list.length; i++) if (list[i] === item) return i;
         return -1;
     }
 
-    // Document point -> SVG viewport point (the inverse of toAI).
+    /**
+     * Document point -> SVG viewport point (the inverse of toAI).
+     *
+     * @param {number} x - x in points
+     * @param {number} y - y in points
+     * @returns {Array} [x, y] in SVG units
+     */
     function fromAI(x, y) { return [sb.minX + (x - ab[0]) / scale, sb.minY + (ab[1] - y) / scale]; }
 
-    // The boxes of the glyphs actually drawn, one per line of text, in SVG units:
-    // a temporary outlined copy of the label is measured and deleted. null if
-    // that fails (the leader then starts at the label's frame).
+    /**
+     * The boxes of the glyphs actually drawn, one per line of text, in SVG units:
+     * a temporary outlined copy of the label is measured and deleted. null if
+     * that fails (the leader then starts at the label's frame).
+     *
+     * @param {TextFrame} tf - the label
+     * @returns {Array|null} [{ x0, y0, x1, y1 }] in SVG units, or null if measuring failed
+     */
     function textLineRects(tf) {
         var g = null;
         try {
             g = tf.duplicate().createOutline();
             var boxes = [];
+            /**
+             * Collects the bounds of every outlined letter.
+             *
+             * @param {PageItem} it - a group or path
+             */
             (function walk(it) {
                 if (it.typename === 'GroupItem') { for (var w = 0; w < it.pageItems.length; w++) walk(it.pageItems[w]); }
                 else boxes.push(it.geometricBounds);
@@ -2518,8 +3331,13 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
-    // A path or compound path's outline as rings in SVG units (anchor points;
-    // Pathfinder output from straight-edged Census shapes is straight-edged).
+    /**
+     * A path or compound path's outline as rings in SVG units (anchor points;
+     * Pathfinder output from straight-edged Census shapes is straight-edged).
+     *
+     * @param {PathItem|CompoundPathItem} item - the path
+     * @returns {Array} rings in SVG units
+     */
     function itemRings(item) {
         var paths = item.typename === 'CompoundPathItem' ? item.pathItems : [item], rings = [];
         for (var i = 0; i < paths.length; i++) {
@@ -2533,10 +3351,16 @@ function matchShape(gb, shapeBounds, tol) {
         return rings;
     }
 
-    // Pathfinder Minus Front: back loses the area of front. front is left as it is.
-    // An untouched duplicate of back is kept hidden just behind it (so a later run
-    // can restore it). Returns the new path / compound path, or null on failure
-    // (then back is put back as it was).
+    /**
+     * Pathfinder Minus Front: back loses the area of front. front is left as it is.
+     * An untouched duplicate of back is kept hidden just behind it (so a later run
+     * can restore it). Returns the new path / compound path, or null on failure
+     * (then back is put back as it was).
+     *
+     * @param {PathItem|CompoundPathItem} back - the path to cut
+     * @param {PathItem|CompoundPathItem} front - the path to cut out
+     * @returns {PathItem|CompoundPathItem|null} the result, or null if it failed
+     */
     function subtractFront(back, front) {
         var origName = back.name;
         var backup = back.duplicate(back, ElementPlacement.PLACEAFTER);
@@ -2580,20 +3404,36 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Makes an Illustrator colour from a colour setting.
+     *
+     * @param {string} setting - a colour (see parseColor)
+     * @returns {RGBColor} the colour
+     */
     function rgb(setting) {
         var v = parseColor(setting), c = new RGBColor();
         c.red = v[0]; c.green = v[1]; c.blue = v[2];
         return c;
     }
 
-    // An SVG shape's bounds in document points: [left, top, right, bottom].
+    /**
+     * An SVG shape's bounds in document points: [left, top, right, bottom].
+     *
+     * @param {Object} shape - an SVG shape
+     * @returns {Array} [left, top, right, bottom] in points
+     */
     function docBoundsOf(shape) {
         var b = svgBounds([shape]);
         var tl = toAI(b.minX, b.minY), br = toAI(b.maxX, b.maxY);
         return [tl[0], tl[1], br[0], br[1]];
     }
 
-    // Closed paths and compound paths, looking inside groups.
+    /**
+     * Closed paths and compound paths, looking inside groups.
+     *
+     * @param {Array} items - items or layers
+     * @param {Array} out - receives the paths
+     */
     function collectShapes(items, out) {
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
@@ -2605,6 +3445,12 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Sets a path's fill, border colour and border width.
+     *
+     * @param {PathItem|CompoundPathItem} item - the path
+     * @param {Object} st - { fill, stroke, width }
+     */
     function applyPathStyle(item, st) {
         var parts = item.typename === 'CompoundPathItem' ? item.pathItems : [item];
         for (var i = 0; i < parts.length; i++) {
@@ -2617,6 +3463,12 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Collects the visible items on visible layers, except the script's own layers.
+     *
+     * @param {Layers} layers - the layers
+     * @param {Array} out - receives the items
+     */
     function collectLayerItems(layers, out) {
         for (var i = 0; i < layers.length; i++) {
             var l = layers[i];
@@ -2629,6 +3481,12 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Gets the bounds around several document items.
+     *
+     * @param {Array} items - the items
+     * @returns {Array} [left, top, right, bottom] in points
+     */
     function artBounds(items) {
         var L = Infinity, T = -Infinity, R = -Infinity, B = Infinity;
         for (var i = 0; i < items.length; i++) {
@@ -2641,6 +3499,12 @@ function matchShape(gb, shapeBounds, tol) {
         return [L, T, R, B];
     }
 
+    /**
+     * Gets the bounds around several SVG shapes.
+     *
+     * @param {Array} list - the shapes
+     * @returns {Object} { minX, minY, maxX, maxY } in SVG units
+     */
     function svgBounds(list) {
         var b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
         for (var i = 0; i < list.length; i++) {
@@ -2659,11 +3523,15 @@ function matchShape(gb, shapeBounds, tol) {
     }
 
     // ----- original-art snapshot -----
-    // The first run copies every item of every layer (except this script's own
-    // layers) into a hidden, locked layer, tagging each copy with its layer and
-    // name. Later runs delete this script's layers and the current art, and put
-    // copies of the snapshot back in the same layers, order and names. Returns
-    // true if it restored, false if it took the first snapshot.
+    /**
+     * The first run copies every item of every layer (except this script's own
+     * layers) into a hidden, locked layer, tagging each copy with its layer and
+     * name. Later runs delete this script's layers and the current art, and put
+     * copies of the snapshot back in the same layers, order and names. Returns
+     * true if it restored, false if it took the first snapshot.
+     *
+     * @returns {boolean} true if it restored, false if it took the snapshot
+     */
     function restoreOrSnapshot() {
         var snap = null, i;
         for (i = 0; i < doc.layers.length; i++) if (doc.layers[i].name === SNAPSHOT_LAYER) { snap = doc.layers[i]; break; }
@@ -2698,6 +3566,9 @@ function matchShape(gb, shapeBounds, tol) {
         return true;
     }
 
+    /**
+     * Copies all the art to a hidden, locked layer, so later runs can restore it.
+     */
     function takeSnapshot() {
         var items = [];
         eachArtLayer(function (layer, path) {
@@ -2733,8 +3604,18 @@ function matchShape(gb, shapeBounds, tol) {
             '"; the next run restores it before labelling. Delete that layer to start over from the document as it is.';
     }
 
-    // Every layer and sublayer except this script's, with a path of encoded names.
+    /**
+     * Every layer and sublayer except this script's, with a path of encoded names.
+     *
+     * @param {Function} fn - called as fn(layer, path) with the layer open for editing
+     */
     function eachArtLayer(fn) {
+        /**
+         * Goes through layers and their sublayers.
+         *
+         * @param {Layers} layers - the layers
+         * @param {string} prefix - path of the parent layer, or ''
+         */
         (function walk(layers, prefix) {
             for (var i = 0; i < layers.length; i++) {
                 var l = layers[i];
@@ -2746,8 +3627,13 @@ function matchShape(gb, shapeBounds, tol) {
         })(doc.layers, '');
     }
 
-    // Run fn with layer (and its parent layers) unlocked and visible, then put
-    // their lock and visibility back.
+    /**
+     * Run fn with layer (and its parent layers) unlocked and visible, then put
+     * their lock and visibility back.
+     *
+     * @param {Layer} layer - the layer
+     * @param {Function} fn - what to run
+     */
     function withLayerOpen(layer, fn) {
         var chain = [], saved = [], p;
         for (p = layer; p && p.typename === 'Layer'; p = p.parent) chain.push(p);
@@ -2761,6 +3647,11 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Deletes the layers that earlier runs added.
+     *
+     * @param {Layer|null} keep - a layer to leave alone (the snapshot)
+     */
     function removeScriptLayers(keep) {
         for (var i = doc.layers.length - 1; i >= 0; i--) {
             var l = doc.layers[i];
@@ -2768,18 +3659,37 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Tests whether an item is on one of the script's own layers.
+     *
+     * @param {PageItem} item - the item
+     * @returns {boolean} true if it is
+     */
     function inScriptLayer(item) {
         for (var p = item.parent; p && p.typename !== 'Document'; p = p.parent)
             if (p.typename === 'Layer' && p.name.indexOf(LAYER_PREFIX) === 0) return true;
         return false;
     }
 
+    /**
+     * Adds a named layer on top of the others.
+     *
+     * @param {string} name - the layer's name
+     * @returns {Layer} the new layer
+     */
     function newLayer(name) {
         var l = doc.layers.add();
         l.name = name;
         return l;
     }
 
+    /**
+     * Shows the setup screen and checks what was entered.
+     *
+     * @param {string} svgPath - SVG to start with, or ''
+     * @param {boolean} fromSelection - true if art was selected, which sets the map's position
+     * @returns {Object|null} the chosen options, or null if cancelled
+     */
     function showDialog(svgPath, fromSelection) {
         var w = new Window('dialog', 'Polylabel - label shapes from SVG attributes');
         w.alignChildren = 'fill';
@@ -2793,6 +3703,13 @@ function matchShape(gb, shapeBounds, tol) {
         var attrField = attrRow('Name Attribute:', label_attribute);
         var geoidAttrField = attrRow('GEOID Attribute:', geoid_attribute);
         var stateAttrField = attrRow('State Attribute:', statefp_attribute);
+        /**
+         * Adds a labelled attribute field to the Source SVG section.
+         *
+         * @param {string} label - the field's label
+         * @param {string} value - its starting value
+         * @returns {EditText} the field
+         */
         function attrRow(label, value) {
             var g = src.add('group');
             g.add('statictext', undefined, label).preferredSize.width = 110;
@@ -2800,9 +3717,23 @@ function matchShape(gb, shapeBounds, tol) {
             e.characters = 20;
             return e;
         }
-        // What the fields say; a blank field means the default attribute.
+        /**
+         * Gets the Name Attribute field's value; a blank field means the default.
+         *
+         * @returns {string} the attribute's name
+         */
         function nameAttr() { return attrField.text.replace(/^\s+|\s+$/g, '') || label_attribute; }
+        /**
+         * Gets the GEOID Attribute field's value; a blank field means the default.
+         *
+         * @returns {string} the attribute's name
+         */
         function geoidAttr() { return geoidAttrField.text.replace(/^\s+|\s+$/g, '') || geoid_attribute; }
+        /**
+         * Gets the State Attribute field's value; a blank field means the default.
+         *
+         * @returns {string} the attribute's name
+         */
         function stateAttr() { return stateAttrField.text.replace(/^\s+|\s+$/g, '') || statefp_attribute; }
         src.add('statictext', undefined, 'Map position taken from ' +
             (fromSelection ? 'the selected art.' : 'all visible art (nothing selected).'));
@@ -2818,7 +3749,20 @@ function matchShape(gb, shapeBounds, tol) {
         var geoidList = gr.add('dropdownlist', undefined, []);
         geoidList.preferredSize.width = 320;
         var choices = [], loadedFrom = '';
+        /**
+         * Combines the file and attribute fields into one value, to tell whether the district
+         * list is out of date.
+         *
+         * @returns {string} the combined value
+         */
         function sourceKey() { return [pathField.text, nameAttr(), geoidAttr(), stateAttr()].join('\n'); }
+        /**
+         * Fills the district list from an SVG file.
+         *
+         * @param {string} path - the SVG's path
+         * @param {string|null} want - GEOID to select if it is listed; otherwise the state's
+         *   entry is selected
+         */
         function loadChoices(path, want) {
             choices = [];
             loadedFrom = sourceKey();
@@ -2839,14 +3783,25 @@ function matchShape(gb, shapeBounds, tol) {
             }
             if (choices.length) geoidList.selection = pick;
         }
+        /**
+         * Gets the GEOID chosen in the list.
+         *
+         * @returns {string|null} the GEOID, or null for the whole state
+         */
         function currentGeoid() {
             return geoidList.selection ? choices[geoidList.selection.index].value : null;
         }
         loadChoices(svgPath, selected_geoid);
+        /**
+         * Lets the user choose the source SVG, then reloads the district list.
+         */
         browse.onClick = function () {
             var f = File.openDialog('Select the source SVG', 'SVG files:*.svg');
             if (f) { var keep = currentGeoid(); pathField.text = f.fsName; loadChoices(f.fsName, keep); }
         };
+        /**
+         * Reloads the district list after the SVG or an attribute field changes.
+         */
         pathField.onChange = attrField.onChange = geoidAttrField.onChange = stateAttrField.onChange = function () {
             if (sourceKey() !== loadedFrom) loadChoices(pathField.text, currentGeoid());
         };
@@ -2890,6 +3845,9 @@ function matchShape(gb, shapeBounds, tol) {
         var outField = orow.add('edittext', undefined, rememberedOutput());
         outField.characters = 34;
         var outBrowse = orow.add('button', undefined, 'Browse...');
+        /**
+         * Lets the user choose the output folder.
+         */
         outBrowse.onClick = function () {
             var start = new Folder(outField.text || Folder.myDocuments.fsName);
             var f = start.exists ? start.selectDlg('Choose the output folder') : Folder.selectDialog('Choose the output folder');
@@ -2951,8 +3909,17 @@ function matchShape(gb, shapeBounds, tol) {
             };
         }
 
-        // The last output folder chosen, kept in a small file in the user's settings folder.
+        /**
+         * The last output folder chosen, kept in a small file in the user's settings folder.
+         *
+         * @returns {File} the file, which may not exist yet
+         */
         function outputPrefsFile() { return new File(Folder.userData.fsName + '/polylabel-labels-output-folder.txt'); }
+        /**
+         * Gets the output folder to start with: the setting, or else the last one used.
+         *
+         * @returns {string} the folder's path, or ''
+         */
         function rememberedOutput() {
             if (output_folder) return output_folder;
             try {
@@ -2961,15 +3928,35 @@ function matchShape(gb, shapeBounds, tol) {
             } catch (eP) {}
             return '';
         }
+        /**
+         * Remembers an output folder for next time.
+         *
+         * @param {string} path - the folder's path
+         */
         function rememberOutput(path) {
             try { var f = outputPrefsFile(); f.encoding = 'UTF-8'; if (f.open('w')) { f.write(path); f.close(); } } catch (eP) {}
         }
 
+        /**
+         * Reads a number typed in a field.
+         *
+         * @param {string} text - the field's text
+         * @returns {number|string} the number, or 'auto' if it isn't above 0
+         */
         function autoOr(text) {
             var v = parseFloat(text);
             return isNaN(v) || v <= 0 ? 'auto' : v;
         }
 
+        /**
+         * Adds a labelled field to a section.
+         *
+         * @param {Object} parent - the section
+         * @param {string} label - the field's label
+         * @param {string} value - its starting value
+         * @param {number} chars - its width in characters
+         * @returns {EditText} the field
+         */
         function row(parent, label, value, chars) {
             var r = parent.add('group');
             r.add('statictext', undefined, label).preferredSize.width = 160;
@@ -2979,22 +3966,38 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }
 
+    /**
+     * Shows a small progress window for a single run.
+     *
+     * @param {number} total - how many shapes there are
+     * @returns {Object} { update, close }
+     */
     function makeProgress(total) {
         var w = new Window('palette', 'Polylabel');
         var bar = w.add('progressbar', undefined, 0, total);
         bar.preferredSize.width = 300;
         w.show();
         return {
+            /**
+             * Moves the progress bar.
+             *
+             * @param {number} i - shapes done so far
+             */
             update: function (i) { bar.value = i; w.update(); },
+            /**
+             * Closes the progress window.
+             */
             close: function () { w.close(); }
         };
     }
 }
 
-// Driver: one interactive run; with Automate ticked, one automated run per entry
-// of the dialog's list (the whole state first, then each GEOID). Each run restores
-// the original art first, so every map starts clean. A log of every run's summary
-// is saved in the output folder.
+/**
+ * Driver: one interactive run; with Automate ticked, one automated run per entry
+ * of the dialog's list (the whole state first, then each GEOID). Each run restores
+ * the original art first, so every map starts clean. A log of every run's summary
+ * is saved in the output folder.
+ */
 (function () {
     var first = polylabelRun(null);
     if (!first || !first.automate) return;
