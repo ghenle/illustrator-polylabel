@@ -2,7 +2,7 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *pole of inaccessibility* (the point inside the shape farthest from its edges), using a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel), then moves labels only where they would collide.
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *pole of inaccessibility* (the point inside the shape farthest from its edges), using a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel), then moves labels only where they would collide. It can use each district's *geographic midpoint* (the centre of its area) instead.
 
 The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
@@ -17,7 +17,7 @@ Each run goes through these steps:
 3. **Read the SVG.** Each path's name, GEOID and outline are read from the file. In a combined SVG, the visible map is separated from the hidden full set of districts.
 4. **Line up the file and the document.** Comparing the bounds of the two gives the scale and position that turn SVG coordinates into Illustrator ones.
 5. **Colour the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colours.
-6. **Find the label points.** polylabel finds each shape's label point. If the selected district lies inside a range, a dot is drawn at its point.
+6. **Find the label points.** Each shape's label point is found with the method chosen in the setup screen: pole of inaccessibility or geographic midpoint. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
 8. **Resolve overlaps.** The script tries several placement orders and keeps the one with the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
 9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
@@ -90,7 +90,15 @@ All labels start at the same font size, which scales with the width of the map.
 
 ### Starting point
 
-- Every label starts centred on its shape's polylabel point.
+- Every label starts centred on its shape's label point. The setup screen's **Label point** list sets how that point is found:
+
+  | Method | Label point |
+  |---|---|
+  | pole of inaccessibility (default) | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
+  | geographic midpoint | The centre of the shape's area on the map, its balance point. It looks more central, but may leave less room. |
+
+- The midpoint is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
+- In a curved district, the midpoint can fall outside the shape. The pole of inaccessibility is used there instead, and the run summary says how many times.
 - For a shape made of several polygons, the point comes from the largest polygon by area, with its holes taken into account.
 
 ### Rules that always apply
@@ -155,6 +163,7 @@ Edit the `SETTINGS` block at the top of the script. The main ones are:
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
 | `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
 | `horizontal_preference` | `2` | How many times its length a vertical move counts |
+| `label_point_method` | `'pole'` | Starting choice for the label point: `'pole'` or `'midpoint'` |
 | `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
 | `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |

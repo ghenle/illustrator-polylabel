@@ -3,7 +3,8 @@
  *
  * Labels each shape of a Census SVG at its "pole of inaccessibility" (the point
  * inside the shape farthest from its edges), using a port of Mapbox's polylabel
- * (https://github.com/mapbox/polylabel, ISC licence).
+ * (https://github.com/mapbox/polylabel, ISC licence), or at its geographic
+ * midpoint (the centre of its area). The setup screen offers both.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -80,12 +81,14 @@
  */
 
 /**
- * A label point: the point inside a shape farthest from its edges.
+ * A label point: where a shape's label starts, inside the shape.
  *
  * @typedef {Object} Pole
  * @property {number} x - x
  * @property {number} y - y
  * @property {number} distance - distance to the nearest edge
+ * @property {boolean} [replaced] - true if a midpoint fell outside the shape and the pole of
+ *   inaccessibility was used instead
  */
 
 /**
@@ -295,6 +298,7 @@
  * @property {boolean} automate - true to run every entry
  * @property {string} outputFolder - output folder, or ''
  * @property {Choice[]} choices - the district list
+ * @property {string} pointMethod - how label points are found: 'pole' or 'midpoint'
  * @property {boolean} style - colour the map paths
  * @property {RegExp} re1 - label 1 regex
  * @property {RegExp} re2 - label 2 regex
@@ -421,7 +425,11 @@ var wrap_range_labels = true;
 // its box to its path. Labels never overlap each other or a leader line.
 // Each path, its label(s) and its leader share a key, "geoid-0646" (or
 // "range-28-39-41-47"): the item name in Illustrator, a class in the CSS export.
-var prefer_largest_polygon = true;   // a shape in several pieces is labelled at the pole of its largest piece
+var prefer_largest_polygon = true;   // a shape in several pieces is labelled at the label point of its largest piece
+// How each shape's label point is found: 'pole' (pole of inaccessibility, the point
+// farthest from the edges) or 'midpoint' (geographic midpoint, the centre of the area).
+// This sets which one the setup screen's "Label point" list starts on.
+var label_point_method = 'pole';
 var shift_overlapping_labels = true;
 var label_gap = 0.15;              // clear space between labels, as a fraction of the font size
 var label_shrink_max = 0.07;       // max label shrink: a label may be set up to this much smaller (0.07 = 7%) to separate it or fit its path
@@ -440,6 +448,12 @@ var statefp_attribute = 'fme:STATEFP';
 // ==== END SETTINGS ====
 
 // ==== POLYLABEL CORE START ====
+// The setup screen's choices for finding label points.
+var LABEL_POINT_METHODS = [
+    { id: 'pole', text: 'pole of inaccessibility' },
+    { id: 'midpoint', text: 'geographic midpoint' }
+];
+
 /**
  * Finds the pole of inaccessibility: the point inside a shape that is farthest from its edges.
  * It covers the shape with square cells and keeps splitting the most promising one until no
@@ -1702,14 +1716,62 @@ function splitPolygons(rings) {
 }
 
 /**
- * Finds a shape's label point, using only its largest polygon when prefer_largest_polygon is
- * on.
+ * Finds a shape's geographic midpoint: the centre of its area on the map, its balance point.
+ * Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
+ *
+ * The SVG has map coordinates, not latitude and longitude, so this is the centre of the shape
+ * as drawn. In a curved or C-shaped district it can lie outside the shape: distance is then
+ * negative.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Pole|null} the midpoint, or null if the shape has no area
+ */
+function shapeMidpoint(rings) {
+    var polys = splitPolygons(rings), used = [], total = 0, sumX = 0, sumY = 0;
+    if (prefer_largest_polygon) polys = polys.slice(0, 1);
+    for (var p = 0; p < polys.length; p++) {
+        for (var k = 0; k < polys[p].rings.length; k++) {
+            var ring = polys[p].rings[k], area = 0, mx = 0, my = 0;
+            if (!ring.length) continue;
+            used.push(ring);
+            // Measured from the ring's first point, to keep the numbers small and exact.
+            var ox = ring[0][0], oy = ring[0][1];
+            for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                var ax = ring[j][0] - ox, ay = ring[j][1] - oy, bx = ring[i][0] - ox, by = ring[i][1] - oy;
+                var f = ax * by - bx * ay;
+                area += f; mx += (ax + bx) * f; my += (ay + by) * f;
+            }
+            if (!area) continue;
+            // The first ring is the polygon's outline; the rest are its holes.
+            var w = (k === 0 ? 1 : -1) * Math.abs(area);
+            total += w;
+            sumX += w * (ox + mx / (3 * area));
+            sumY += w * (oy + my / (3 * area));
+        }
+    }
+    if (!(total > 0)) return null;
+    var x = sumX / total, y = sumY / total;
+    return { x: x, y: y, distance: pointToPolygonDist(x, y, used) };
+}
+
+/**
+ * Finds a shape's label point with the chosen method, using only its largest polygon when
+ * prefer_largest_polygon is on. A geographic midpoint that lies outside the shape is replaced
+ * by the pole of inaccessibility, so a label never starts off its own district.
  *
  * @param {Rings} rings - the shape's outlines
  * @param {number} precision - see polylabel
- * @returns {Pole} the label point
+ * @param {string} [method='pole'] - 'pole' or 'midpoint' (see LABEL_POINT_METHODS)
+ * @returns {Pole} the label point, with replaced = true if the midpoint was outside the shape
  */
-function labelPole(rings, precision) {
+function labelPole(rings, precision, method) {
+    if (method === 'midpoint') {
+        var mid = shapeMidpoint(rings);
+        if (mid && mid.distance > 0) return mid;
+        var pole = labelPole(rings, precision);
+        pole.replaced = true;
+        return pole;
+    }
     if (prefer_largest_polygon) {
         var polys = splitPolygons(rings);
         if (polys.length > 1) return polylabel(polys[0].rings, precision);
@@ -1724,16 +1786,16 @@ function labelPole(rings, precision) {
  * @param {Shape} shape - the shape that keeps the result
  * @param {Rings} rings - the outlines to use
  * @param {number} precision - see polylabel
+ * @param {string} [method='pole'] - 'pole' or 'midpoint' (see LABEL_POINT_METHODS)
  * @returns {Pole} the label point
  */
-function shapePole(shape, rings, precision) {
+function shapePole(shape, rings, precision, method) {
     var m = shape.poleMemo;
-    if (m && m.rings === rings && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
-    var pole = labelPole(rings, precision);
-    shape.poleMemo = { rings: rings, precision: precision, pole: pole };
+    if (m && m.rings === rings && m.method === method && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
+    var pole = labelPole(rings, precision, method);
+    shape.poleMemo = { rings: rings, precision: precision, method: method, pole: pole };
     return pole;
 }
-
 /**
  * Tests whether a point is inside a shape, allowing for holes.
  *
@@ -2823,6 +2885,16 @@ function matchShape(gb, shapeBounds, tol) {
         }
     }; } catch (eStyle) { say('Check the SETTINGS block at the top of the script.\n' + eStyle.message); return; }
     /**
+     * Gets a label point method's name, for the summary.
+     *
+     * @param {string} id - 'pole' or 'midpoint'
+     * @returns {string} its name in the setup screen
+     */
+    function pointMethodText(id) {
+        for (var m = 0; m < LABEL_POINT_METHODS.length; m++) if (LABEL_POINT_METHODS[m].id === id) return LABEL_POINT_METHODS[m].text;
+        return LABEL_POINT_METHODS[0].text;
+    }
+    /**
      * Tests whether a shape is the selected district.
      *
      * @param {Shape} shape - an SVG shape
@@ -2922,12 +2994,12 @@ function matchShape(gb, shapeBounds, tol) {
     // The district copied onto the map (if any), and a point inside it. With a
     // callout nothing is copied, so the range keeps its whole area.
     var copiedShape = (selInfo && selInfo.fromHidden && !callout) ? selInfo.shape : null;
-    var copiedPoint = copiedShape ? labelPole(copiedShape.rings, opts.precision / scale) : null;
+    var copiedPoint = copiedShape ? labelPole(copiedShape.rings, opts.precision / scale, opts.pointMethod) : null;
 
     // The callout's dot: at the selected district's pole, in the label 1 colour.
     var marker = null, exportMarkers = [];
     if (callout) {
-        var mPole = shapePole(selInfo.shape, selInfo.shape.rings, opts.precision / scale);
+        var mPole = shapePole(selInfo.shape, selInfo.shape.rings, opts.precision / scale, opts.pointMethod);
         var mD = Math.round(opts.fontSize * middot_size * 10) / 10;
         var mPt = toAI(mPole.x, mPole.y), mR = mD / 2;
         var mDot = markerLayer.pathItems.ellipse(mPt[1] + mR, mPt[0] - mR, mD, mD);
@@ -2973,8 +3045,10 @@ function matchShape(gb, shapeBounds, tol) {
         shapeRings.push(ringsAfterCopy(shapes[ps]));
         poles.push(null);
         if (shapes[ps].rings.length === 0 || shapes[ps].attr === null) continue;
-        try { poles[ps] = shapePole(shapes[ps], shapeRings[ps], opts.precision / scale); } catch (ePole) {}
+        try { poles[ps] = shapePole(shapes[ps], shapeRings[ps], opts.precision / scale, opts.pointMethod); } catch (ePole) {}
     }
+    var poleReplaced = 0;
+    for (var pr = 0; pr < poles.length; pr++) if (poles[pr] && poles[pr].replaced) poleReplaced++;
     markTime('label points');
 
     // An automated batch has its own progress window.
@@ -2995,7 +3069,7 @@ function matchShape(gb, shapeBounds, tol) {
             if (shape.attr === null) { noAttr++; continue; }
             var key = parentKey(shape);
             var rings = shapeRings[k];
-            var pole = poles[k] || shapePole(shape, rings, opts.precision / scale);
+            var pole = poles[k] || shapePole(shape, rings, opts.precision / scale, opts.pointMethod);
             var pt = toAI(pole.x, pole.y);
             var lrec;
             if (isSelected(shape)) {
@@ -3283,6 +3357,8 @@ function matchShape(gb, shapeBounds, tol) {
     var summary = ('Labelled ' + placed + ' of ' + shapes.length + ' shapes.' + restoreNote + exportNote +
         (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + opts.geoidAttr + ' = "' + opts.geoid + '", so nothing got label 1.') +
         copyNote +
+        '\nLabel points: ' + pointMethodText(opts.pointMethod) + '.' +
+        (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape, so the pole of inaccessibility was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line,' : 'within its district') +
@@ -4196,9 +4272,19 @@ function matchShape(gb, shapeBounds, tol) {
         var po = w.add('panel', undefined, 'Placement');
         po.alignChildren = 'left';
         po.add('statictext', undefined, '"auto" sizes scale with the map\'s width in this document.');
+        var pointRow = po.add('group');
+        pointRow.add('statictext', undefined, 'Label point:').preferredSize.width = 160;
+        var pointList = pointRow.add('dropdownlist', undefined, []);
+        pointList.preferredSize.width = 200;
+        var pointPick = 0;
+        for (var pm = 0; pm < LABEL_POINT_METHODS.length; pm++) {
+            pointList.add('item', LABEL_POINT_METHODS[pm].text);
+            if (LABEL_POINT_METHODS[pm].id === label_point_method) pointPick = pm;
+        }
+        pointList.selection = pointPick;
         var size = row(po, 'Font size, both labels (pt or auto):', String(label_font_size), 6);
         var prec = row(po, 'Precision (pt or auto):', 'auto', 6);
-        var dot = po.add('checkbox', undefined, 'Also mark each pole with a dot');
+        var dot = po.add('checkbox', undefined, 'Also mark each label point with a dot');
         var dsz = row(po, 'Dot diameter (pt or auto):', 'auto', 6);
         var exp = po.add('checkbox', undefined, 'Also save an SVG styled with CSS classes, next to the source');
         exp.value = export_classed_svg;
@@ -4263,6 +4349,7 @@ function matchShape(gb, shapeBounds, tol) {
                 geoid: currentGeoid(),
                 // the state's FIPS code (06): the file name when no district is selected
                 statefp: choices.length ? choices[0].statefp : '',
+                pointMethod: LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].id,
                 style: styleBox.value,
                 re1: r1, re2: r2,
                 // 'auto' or a number; resolved once the map's size is known.
