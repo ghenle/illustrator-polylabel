@@ -96,7 +96,7 @@ When the batch ends, even if it stopped early, the script puts the document back
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
-Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn: [some labels are made smaller or hidden](#mycd-labeling-criteria) instead. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
+Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn, and some labels are made smaller or hidden: see [why](#why-some-labels-are-hidden). Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
 
 Every SVG and PNG has a blank margin around the outermost edge of the map: 5% of its longer side, the same width on all four sides. Labels stay out of the margin. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
@@ -292,6 +292,14 @@ Every label shown must also:
 - keep clear of every other label
 - keep clear of the dot that marks a selected district inside a range
 - pass the [W3C contrast check](#contrast-check): a ratio of 4.5:1 or more against every color behind it. A label that fails is still drawn, and the run summary and log name it
+
+### Why some labels are hidden
+
+- **Leader lines are not visible at this scale.** They would be about 0.2 to 0.4 pixels wide. A line that thin blends into the fill behind it, which leaves a contrast ratio of about 1.5:1 for black lines and 2:1 for the selected label's. W3C asks for at least 3:1 for graphics that people need to see ([WCAG 2.2, 1.4.11](https://www.w3.org/TR/WCAG22/#non-text-contrast)).
+- **Lines thick enough to see would obscure the districts.** W3C sets no line thickness, but a line needs to be about 1 pixel wide to meet 3:1 reliably. The smallest districts in California and Texas are only 3 to 8 pixels across, so lines that wide would cover much of them.
+- **Text can only shrink so far.** Each label's W3C contrast level limits how small its text can be: see [Smallest text size](#smallest-text-size).
+
+A label that doesn't fit on its district therefore can't be moved away and joined by a leader line, or shrunk until it fits. **Some labels must be hidden to prevent overlap.** The selected district's label is never hidden.
 
 ### Placement order
 
