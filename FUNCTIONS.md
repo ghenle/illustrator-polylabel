@@ -379,6 +379,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `dotSize` (number or string): that dot's diameter in points
 - `exportSvg` (boolean): save the SVG
 - `exportPng` (boolean): save the PNG
+- `fontScale` (number): what the label font size is multiplied by: 1, or `mycd_font_scale` with MyCD ticked
 - `pngMaxWidth` (number): the PNG's maximum width in pixels
 - `pngMaxHeight` (number): the PNG's maximum height in pixels
 - `automated` (boolean, optional): set by the driver: no dialogs or alerts

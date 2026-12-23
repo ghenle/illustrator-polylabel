@@ -70,7 +70,7 @@ The starting values work for Census SVGs, so for a first map you only need to ch
 | **Label 1** | The selected district's text: the pattern that picks it out of the name, whether to remove leading zeros, and whether it may use two lines |
 | **Label 2** | The same for every other district, always on one line |
 | **Label position and size** | Where labels start (see [Starting point](#starting-point)), the weight for the Weighted method, the font size, and optional dots for checking label points |
-| **Files to save** | Whether to save an SVG and a PNG, the PNG's maximum width and height, and the output folder |
+| **Files to save** | Whether to save an SVG and a PNG, the PNG's maximum width and height, **MyCD**, and the output folder |
 | **Automate** | Makes a map image for every entry in the list |
 
 A size set to `auto` fits the size of the map.
@@ -95,6 +95,8 @@ When the batch ends, even if it stopped early, the script puts the document back
 - **If it had unsaved changes,** including labels from an earlier run, reverting would lose your own edits. The script restores the original art instead and removes the layers it added.
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
+
+Tick **MyCD** for a small PNG with larger labels. It sets the maximum to 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The larger labels appear in the document and the SVG too. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
 
 Every SVG and PNG has a blank margin around the outermost edge of the drawing: 5% of its longer side, the same width on all four sides. Labels and leader lines outside the map count as part of the drawing. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
@@ -276,6 +278,9 @@ You can use the script without changing any of these. They are in the **Settings
 | `leader_min_length` | `0.5` | Shortest visible leader, as a fraction of the font size |
 | `export_margin` | `0.05` | Blank margin on every side of the SVG and PNG, as a fraction of the drawing's longer side. `0` = none |
 | `png_max_width`, `png_max_height` | `2400`, `2400` | Starting values for the PNG's maximum width and height in pixels, margin included |
+| `mycd` | `false` | Whether MyCD starts ticked |
+| `mycd_png_max_width`, `mycd_png_max_height` | `308`, `264` | The PNG's maximum width and height in pixels with MyCD |
+| `mycd_font_scale` | `2` | What MyCD multiplies the label font size by |
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
 
 ## Credits

@@ -152,6 +152,12 @@ var export_margin = 0.05;                  // blank margin on every side of the 
 // margin included, without changing its proportions.
 var png_max_width = 2400;
 var png_max_height = 2400;
+// (setup screen) MyCD: a small PNG with larger labels. When it is ticked, these replace the
+// maximum width and height above, and the label size is multiplied by mycd_font_scale.
+var mycd = false;
+var mycd_png_max_width = 308;
+var mycd_png_max_height = 264;
+var mycd_font_scale = 2;
 var png_transparent = true;                // true = transparent background, false = white
 var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
 var automate = false;                      // (setup screen) make and save a map for every entry in the district list
@@ -1502,6 +1508,8 @@ function shapeTriangles(rings) {
  * @property {number|string} dotSize - that dot's diameter in points
  * @property {boolean} exportSvg - save the SVG
  * @property {boolean} exportPng - save the PNG
+ * @property {number} fontScale - what the label font size is multiplied by: 1, or
+ *   mycd_font_scale with MyCD ticked
  * @property {number} pngMaxWidth - the PNG's maximum width in pixels
  * @property {number} pngMaxHeight - the PNG's maximum height in pixels
  * @property {boolean} [automated] - set by the driver: no dialogs or alerts
@@ -3678,7 +3686,7 @@ function buildClassedSvg(o) {
     var autoWidths = autoStrokeWidths(ab[2] - ab[0]);
     // 'auto' font size, dot size and precision, from the map's width.
     var autoSizes = autoLabelSizes(ab[2] - ab[0]);
-    opts.fontSize = sizeFrom(opts.fontSize, autoSizes.font);
+    opts.fontSize = sizeFrom(opts.fontSize, autoSizes.font) * opts.fontScale;
     opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
     opts.precision = sizeFrom(opts.precision, autoSizes.precision);
     var style;
@@ -5223,6 +5231,12 @@ function buildClassedSvg(o) {
         var pngHigh = pngRow.add('edittext', undefined, String(png_max_height));
         pngWide.characters = pngHigh.characters = 6;
         pngWide.helpTip = pngHigh.helpTip = pngTip;
+        var cdRow = pf.add('group');
+        var cdBox = cdRow.add('checkbox', undefined, 'MyCD');
+        cdBox.value = mycd;
+        cdBox.helpTip = 'Sets the PNG maximum above and multiplies the label font size, typed or auto. The larger labels appear in the document and the SVG too.';
+        cdRow.add('statictext', undefined, 'Small PNG, at most ' + mycd_png_max_width + ' x ' + mycd_png_max_height + ' px, with labels ' + mycd_font_scale + ' times the size');
+        var plainWide = pngWide.text, plainHigh = pngHigh.text, cdWas = false;   // the sizes to go back to
         var orow = pf.add('group');
         orow.add('statictext', undefined, 'Output folder:');
         var outField = orow.add('edittext', undefined, rememberedOutput());
@@ -5247,7 +5261,7 @@ function buildClassedSvg(o) {
 
         /**
          * Keeps the setup screen in step with its choices: describes the chosen label point
-         * method, and grays out fields that aren't in use.
+         * method, sets the PNG size for MyCD, and grays out fields that aren't in use.
          */
         function syncFields() {
             var chosen = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick];
@@ -5255,9 +5269,16 @@ function buildClassedSvg(o) {
             if (mixPen && plainPen) try { pointHint.graphics.foregroundColor = chosen.mix ? mixPen : plainPen; } catch (eColor) {}
             weightField.enabled = chosen.id === 'weighted';
             dsz.enabled = !!dot.value;
-            pngWide.enabled = pngHigh.enabled = !!pngBox.value;
+            var cd = !!cdBox.value;
+            if (cd !== cdWas) {
+                if (cd) { plainWide = pngWide.text; plainHigh = pngHigh.text; }
+                pngWide.text = cd ? String(mycd_png_max_width) : plainWide;
+                pngHigh.text = cd ? String(mycd_png_max_height) : plainHigh;
+                cdWas = cd;
+            }
+            pngWide.enabled = pngHigh.enabled = !!pngBox.value && !cd;
         }
-        pointList.onChange = dot.onClick = pngBox.onClick = syncFields;
+        pointList.onChange = dot.onClick = pngBox.onClick = cdBox.onClick = syncFields;
         syncFields();
 
         var b = w.add('group');
@@ -5309,6 +5330,7 @@ function buildClassedSvg(o) {
                 re1: r1, re2: r2,
                 // 'auto' or a number; resolved once the map's size is known.
                 fontSize: autoOr(size.text),
+                fontScale: cdBox.value ? mycd_font_scale : 1,
                 trimZeros1: trim1.value,
                 trimZeros2: trim2.value,
                 wrap: wrap.value,
