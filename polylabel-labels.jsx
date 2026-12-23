@@ -148,8 +148,10 @@ var callout_prefer_blank = true;           // put that label in a blank area, of
 var export_classed_svg = true;             // (setup screen) save an SVG whose colors and text sizes can be edited in its <style> block
 var export_png = true;                     // (setup screen) save a PNG image
 var export_margin = 0.05;                  // blank margin on every side of the SVG and PNG, as a share of the drawing's longer side (0.05 = 5%); 0 = none
-var png_scale = 'auto';                    // (setup screen) PNG size in percent, 10 to about 776; 'auto' = png_width_px wide
-var png_width_px = 2400;                   // width of the PNG in pixels, margin included, when png_scale is 'auto'
+// (setup screen) The PNG is made as large as fits inside this width and height, in pixels,
+// margin included, without changing its proportions.
+var png_max_width = 2400;
+var png_max_height = 2400;
 var png_transparent = true;                // true = transparent background, false = white
 var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
 var automate = false;                      // (setup screen) make and save a map for every entry in the district list
@@ -246,13 +248,12 @@ function autoStrokeWidths(mapWidthPt) {
  * 'auto' sizes that grow with the map, so labels read the same whatever size
  * Illustrator gave the map when it opened the SVG (FME SVGs often open several
  * thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
- * 1.5 pt dot and 0.25 pt polylabel precision. The PNG gets png_width_px pixels.
+ * 1.5 pt dot and 0.25 pt polylabel precision.
  *
  * @param {number} mapWidthPt - the map's width in points
- * @param {number} pngWidthPx - wanted PNG width in pixels
- * @returns {Object} { font, dot, precision } in points and pngScale in percent
+ * @returns {Object} { font, dot, precision } in points
  */
-function autoLabelSizes(mapWidthPt, pngWidthPx) {
+function autoLabelSizes(mapWidthPt) {
     var k = mapWidthPt / 600;
     /**
      * Rounds a size to a multiple of a step, and to at least one step.
@@ -265,9 +266,23 @@ function autoLabelSizes(mapWidthPt, pngWidthPx) {
     return {
         font: r(12.75 * k, 0.5),
         dot: r(1.5 * k, 0.1),
-        precision: Math.max(0.01, 0.25 * k),
-        pngScale: Math.max(10, Math.min(776, Math.round(pngWidthPx / mapWidthPt * 100)))
+        precision: Math.max(0.01, 0.25 * k)
     };
+}
+
+/**
+ * Works out the scale that makes a PNG as large as fits inside a maximum width and height. The
+ * same scale is used both ways, so the proportions don't change.
+ *
+ * @param {number} width - the drawing's width in points
+ * @param {number} height - the drawing's height in points
+ * @param {number} maxWidth - the PNG's maximum width in pixels
+ * @param {number} maxHeight - the PNG's maximum height in pixels
+ * @returns {number} the scale in percent (100 = one pixel per point), at most the 776 that
+ *   Illustrator allows
+ */
+function pngFitScale(width, height, maxWidth, maxHeight) {
+    return Math.min(776, 100 * maxWidth / width, 100 * maxHeight / height);
 }
 
 /**
@@ -1487,7 +1502,8 @@ function shapeTriangles(rings) {
  * @property {number|string} dotSize - that dot's diameter in points
  * @property {boolean} exportSvg - save the SVG
  * @property {boolean} exportPng - save the PNG
- * @property {number|string} pngScale - PNG scale in percent
+ * @property {number} pngMaxWidth - the PNG's maximum width in pixels
+ * @property {number} pngMaxHeight - the PNG's maximum height in pixels
  * @property {boolean} [automated] - set by the driver: no dialogs or alerts
  * @property {Object} [cache] - set by the driver: { shapes }, the parsed SVG shared by a batch
  */
@@ -3652,13 +3668,11 @@ function buildClassedSvg(o) {
 
     // Styles from the Styling section.
     var autoWidths = autoStrokeWidths(ab[2] - ab[0]);
-    // 'auto' font size, dot size, precision and PNG scale, from the map's width.
-    var autoSizes = autoLabelSizes(ab[2] - ab[0], png_width_px);
+    // 'auto' font size, dot size and precision, from the map's width.
+    var autoSizes = autoLabelSizes(ab[2] - ab[0]);
     opts.fontSize = sizeFrom(opts.fontSize, autoSizes.font);
     opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
     opts.precision = sizeFrom(opts.precision, autoSizes.precision);
-    var pngAuto = String(opts.pngScale).toLowerCase() === 'auto';
-    opts.pngScale = sizeFrom(opts.pngScale, autoSizes.pngScale);
     var style;
     try { style = {
         def: {
@@ -4117,20 +4131,18 @@ function buildClassedSvg(o) {
             }
             if (!pngFile) throw { message: 'canceled', canceled: true };
             if (!/\.png$/i.test(pngFile.name)) pngFile = new File(pngFile.fsName + '.png');
-            var pct = Math.max(10, Math.min(776, opts.pngScale));
             doc.selection = null;
             // Export to a plain-named temporary file, check it is a complete PNG, and
             // only then copy it to the chosen name. The blank margin is made by exporting
             // the artboard, resized for the moment to the drawing plus its margin. If that
-            // doesn't give a valid PNG, try again cropped to the visible art, then at 100%
-            // cropped to the artboard as it was.
-            var attempts = [{ scale: pct, clip: false }, { scale: 100, clip: true }];
+            // doesn't give a valid PNG, try again cropped to the visible art, then cropped to
+            // the artboard as it was, at 100% or less.
+            // The document's bounds take in any other art, such as a legend.
+            var bare = marginFrame(sb, drawnBoxes.concat([boxFromAI(doc.visibleBounds)]), 0);
+            var attempts = [{ scale: scaleToFit(areaRect(bare)), clip: false }, { scale: Math.min(100, scaleToFit(activeBoard().artboardRect)), clip: true }];
             if (export_margin > 0) {
-                // The document's bounds take in any other art, such as a legend.
-                var area = marginFrame(sb, drawnBoxes.concat([boxFromAI(doc.visibleBounds)]), export_margin);
-                var areaWidth = (area.maxX - area.minX) * scale;
-                attempts.unshift({ scale: pngAuto ? Math.max(10, Math.min(776, png_width_px / areaWidth * 100)) : pct, clip: true,
-                    rect: toAI(area.minX, area.minY).concat(toAI(area.maxX, area.maxY)) });
+                var framed = areaRect(marginFrame(bare, [], export_margin));
+                attempts.unshift({ scale: scaleToFit(framed), clip: true, rect: framed });
             }
             var png = null, used = null, lastProblem = '';
             for (var at = 0; at < attempts.length && !png; at++) {
@@ -4143,6 +4155,15 @@ function buildClassedSvg(o) {
                 po24.verticalScale = attempts[at].scale;
                 try { exportPng(tmp, po24, attempts[at].rect); } catch (eX) { lastProblem = eX.message; continue; }
                 var info = pngInfo(tmp);
+                // Illustrator may round a size up by a pixel: export once more, very slightly smaller.
+                var over = info.ok ? Math.max(info.width / opts.pngMaxWidth, info.height / opts.pngMaxHeight) : 0;
+                if (over > 1 && !attempts[at].trimmed) {
+                    attempts[at].trimmed = true;
+                    attempts[at].scale *= 0.9995 / over;
+                    try { tmp.remove(); } catch (eT) {}
+                    at--;
+                    continue;
+                }
                 if (info.ok) { png = tmp; used = attempts[at]; used.info = info; }
                 else { lastProblem = info.problem; try { tmp.remove(); } catch (eR) {} }
             }
@@ -4539,6 +4560,26 @@ function buildClassedSvg(o) {
         return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, hw: Math.abs(b[0] - a[0]) / 2, hh: Math.abs(b[1] - a[1]) / 2 };
     }
     /**
+     * Converts an area from SVG units to Illustrator's form.
+     *
+     * @param {Object} f - the area: { minX, minY, maxX, maxY }
+     * @returns {number[]} the area in points: [left, top, right, bottom]
+     */
+    function areaRect(f) { return toAI(f.minX, f.minY).concat(toAI(f.maxX, f.maxY)); }
+    /**
+     * Works out the PNG scale that fits an area inside the chosen maximum width and height.
+     *
+     * @param {number[]} r - the area in points: [left, top, right, bottom]
+     * @returns {number} the scale in percent
+     */
+    function scaleToFit(r) { return pngFitScale(r[2] - r[0], r[1] - r[3], opts.pngMaxWidth, opts.pngMaxHeight); }
+    /**
+     * Finds the artboard that Illustrator exports.
+     *
+     * @returns {Artboard} the active artboard
+     */
+    function activeBoard() { return doc.artboards[doc.artboards.getActiveArtboardIndex()]; }
+    /**
      * Exports the document as a PNG. Given an area, resizes the active artboard to it for the
      * export only, and always puts the artboard back.
      *
@@ -4549,7 +4590,7 @@ function buildClassedSvg(o) {
      */
     function exportPng(file, options, rect) {
         if (!rect) { doc.exportFile(file, ExportType.PNG24, options); return; }
-        var board = doc.artboards[doc.artboards.getActiveArtboardIndex()], was = board.artboardRect;
+        var board = activeBoard(), was = board.artboardRect;
         try {
             board.artboardRect = rect;
             doc.exportFile(file, ExportType.PNG24, options);
@@ -5167,8 +5208,13 @@ function buildClassedSvg(o) {
         exp.helpTip = 'Its colors, borders and text sizes are all in one <style> block, so they are easy to edit later.';
         var pngBox = pf.add('checkbox', undefined, 'Save a PNG image');
         pngBox.value = export_png;
-        var pngScale = row(pf, 'PNG scale (% or auto = ' + png_width_px + ' px wide):', String(png_scale), 6,
-            '100% is 72 pixels per inch. Illustrator allows about 10 to 776.');
+        var pngRow = pf.add('group'), pngTip = 'The PNG is made as large as fits inside this width and height, margin included. Its proportions stay the same.';
+        pngRow.add('statictext', undefined, 'PNG maximum width x height (px):').preferredSize.width = 230;
+        var pngWide = pngRow.add('edittext', undefined, String(png_max_width));
+        pngRow.add('statictext', undefined, 'x');
+        var pngHigh = pngRow.add('edittext', undefined, String(png_max_height));
+        pngWide.characters = pngHigh.characters = 6;
+        pngWide.helpTip = pngHigh.helpTip = pngTip;
         var orow = pf.add('group');
         orow.add('statictext', undefined, 'Output folder:');
         var outField = orow.add('edittext', undefined, rememberedOutput());
@@ -5201,7 +5247,7 @@ function buildClassedSvg(o) {
             if (mixPen && plainPen) try { pointHint.graphics.foregroundColor = chosen.mix ? mixPen : plainPen; } catch (eColor) {}
             weightField.enabled = chosen.id === 'weighted';
             dsz.enabled = !!dot.value;
-            pngScale.enabled = !!pngBox.value;
+            pngWide.enabled = pngHigh.enabled = !!pngBox.value;
         }
         pointList.onChange = dot.onClick = pngBox.onClick = syncFields;
         syncFields();
@@ -5228,6 +5274,8 @@ function buildClassedSvg(o) {
             var method = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].id;
             var weight = parseFloat(weightField.text);
             if (method === 'weighted' && !(weight >= 0 && weight <= 100)) { alert('The weight must be a number from 0 (at the medial axis point) to 100 (at the pole of inaccessibility).'); continue; }
+            var maxW = Number(pngWide.text), maxH = Number(pngHigh.text);
+            if (pngBox.value && !(maxW >= 1 && maxH >= 1)) { alert('The PNG maximum width and height must both be numbers of pixels, such as 2400.'); continue; }
             var outPath = outField.text.replace(/^\s+|\s+$/g, '');
             if (outPath && !new Folder(outPath).exists) { alert('The output folder does not exist:\n' + outPath); continue; }
             if (autoBox.value && !outPath) { alert('Automate needs an output folder: choose one with Browse...'); continue; }
@@ -5261,7 +5309,8 @@ function buildClassedSvg(o) {
                 dotSize: autoOr(dsz.text),
                 exportSvg: exp.value,
                 exportPng: pngBox.value,
-                pngScale: autoOr(pngScale.text)
+                pngMaxWidth: Math.floor(maxW),
+                pngMaxHeight: Math.floor(maxH)
             };
         }
 

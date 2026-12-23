@@ -70,7 +70,7 @@ The starting values work for Census SVGs, so for a first map you only need to ch
 | **Label 1** | The selected district's text: the pattern that picks it out of the name, whether to remove leading zeros, and whether it may use two lines |
 | **Label 2** | The same for every other district, always on one line |
 | **Label position and size** | Where labels start (see [Starting point](#starting-point)), the weight for the Weighted method, the font size, and optional dots for checking label points |
-| **Files to save** | Whether to save an SVG and a PNG, the PNG's size, and the output folder |
+| **Files to save** | Whether to save an SVG and a PNG, the PNG's maximum width and height, and the output folder |
 | **Automate** | Makes a map image for every entry in the list |
 
 A size set to `auto` fits the size of the map.
@@ -88,6 +88,8 @@ Tick **Automate** and choose an **Output folder** to process every entry in the 
 | `<source>_polylabel-log.txt` | Total runtime and a summary of every map |
 
 Existing files with the same names are replaced.
+
+The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
 Every SVG and PNG has a blank margin around the outermost edge of the drawing: 5% of its longer side, the same width on all four sides. Labels and leader lines outside the map count as part of the drawing. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
@@ -268,7 +270,7 @@ You can use the script without changing any of these. They are in the **Settings
 | `leader_text_gap` | `0.1` | Gap between text and leader, as a fraction of the font size |
 | `leader_min_length` | `0.5` | Shortest visible leader, as a fraction of the font size |
 | `export_margin` | `0.05` | Blank margin on every side of the SVG and PNG, as a fraction of the drawing's longer side. `0` = none |
-| `png_width_px` | `2400` | Approximate PNG width in pixels, margin included |
+| `png_max_width`, `png_max_height` | `2400`, `2400` | Starting values for the PNG's maximum width and height in pixels, margin included |
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
 
 ## Credits

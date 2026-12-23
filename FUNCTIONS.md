@@ -62,7 +62,7 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | [`Document.groupItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentgroupitems) | Every group in the document, searched for the map group. | [`allContainers`](#allcontainers) |
 | [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile) | Exports the finished map as a PNG. | [`exportPng`](#exportpngfile-options-rect) |
 | [`Document.visibleBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentvisiblebounds) | The bounds of all the document's art, used to frame the PNG. | [`polylabelRun`](#polylabelrunpreset) |
-| [`Document.artboards`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentartboards), [`getActiveArtboardIndex()`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboards/#artboardsgetactiveartboardindex) | The artboard that gets exported. | [`exportPng`](#exportpngfile-options-rect) |
+| [`Document.artboards`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentartboards), [`getActiveArtboardIndex()`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboards/#artboardsgetactiveartboardindex) | The artboard that gets exported. | [`activeBoard`](#activeboard) |
 | [`Artboard.artboardRect`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboard/#artboardartboardrect) | The artboard's position and size, changed during the export to add the blank margin. | [`exportPng`](#exportpngfile-options-rect) |
 | [`ExportOptionsPNG24`](https://ai-scripting.docsforadobe.dev/jsobjref/ExportOptionsPNG24/#exportoptionspng24artboardclipping) | The PNG's scale, transparency, anti-aliasing and cropping. | [`polylabelRun`](#polylabelrunpreset) |
 | [`Layers.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layers/#layersadd) | Adds a layer for labels, leaders, dots or the snapshot. | [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot), [`newLayer`](#newlayername) |
@@ -375,7 +375,8 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `dotSize` (number or string): that dot's diameter in points
 - `exportSvg` (boolean): save the SVG
 - `exportPng` (boolean): save the PNG
-- `pngScale` (number or string): PNG scale in percent
+- `pngMaxWidth` (number): the PNG's maximum width in pixels
+- `pngMaxHeight` (number): the PNG's maximum height in pixels
 - `automated` (boolean, optional): set by the driver: no dialogs or alerts
 - `cache` (Object, optional): set by the driver: { shapes }, the parsed SVG shared by a batch
 
@@ -445,13 +446,12 @@ Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt m
 - `v` (number): the width
 - **Returns** (number): the rounded width
 
-### `autoLabelSizes(mapWidthPt, pngWidthPx)`
+### `autoLabelSizes(mapWidthPt)`
 
 Works out the 'auto' sizes from the map's width, so labels look the same at any map size.
 
 - `mapWidthPt` (number): the map's width in points
-- `pngWidthPx` (number): wanted PNG width in pixels
-- **Returns** (Object): { font, dot, precision } in points and pngScale in percent
+- **Returns** (Object): { font, dot, precision } in points
 
 ### `r(v, step)`
 
@@ -460,6 +460,16 @@ Works out the 'auto' sizes from the map's width, so labels look the same at any 
 - `v` (number): the size
 - `step` (number): the step
 - **Returns** (number): the rounded size
+
+### `pngFitScale(width, height, maxWidth, maxHeight)`
+
+Works out the scale that makes a PNG as large as fits inside a maximum width and height. The same scale is used both ways, so the proportions don't change.
+
+- `width` (number): the drawing's width in points
+- `height` (number): the drawing's height in points
+- `maxWidth` (number): the PNG's maximum width in pixels
+- `maxHeight` (number): the PNG's maximum height in pixels
+- **Returns** (number): the scale in percent (100 = one pixel per point), at most the 776 that Illustrator allows
 
 ### `sizeFrom(setting, auto)`
 
@@ -1654,6 +1664,27 @@ Converts bounds from Illustrator into a box in SVG units.
 - `r` (number[]): the bounds in points: [left, top, right, bottom]
 - **Returns** (Box): the box
 
+### `areaRect(f)`
+
+Converts an area from SVG units to Illustrator's form.
+
+- `f` (Object): the area: { minX, minY, maxX, maxY }
+- **Returns** (number[]): the area in points: [left, top, right, bottom]
+
+### `scaleToFit(r)`
+
+Works out the PNG scale that fits an area inside the chosen maximum width and height (see `pngFitScale`).
+
+- `r` (number[]): the area in points: [left, top, right, bottom]
+- **Returns** (number): the scale in percent
+
+### `activeBoard()`
+
+Finds the artboard that Illustrator exports.
+
+- **Returns** (Artboard): the active artboard
+- **Illustrator:** [`Document.artboards`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentartboards), [`getActiveArtboardIndex()`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboards/#artboardsgetactiveartboardindex)
+
 ### `exportPng(file, options, rect)`
 
 Exports the document as a PNG. Given an area, resizes the active artboard to it for the export only, and always puts the artboard back.
@@ -1662,7 +1693,7 @@ Exports the document as a PNG. Given an area, resizes the active artboard to it 
 - `options` (ExportOptionsPNG24): the PNG's settings
 - `rect` (number[], optional): the area in points: [left, top, right, bottom]
 - **Throws** (Error): if Illustrator can't resize the artboard or export the file
-- **Illustrator:** [`Document.artboards`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentartboards), [`Artboard.artboardRect`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboard/#artboardartboardrect), [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile), [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype)
+- **Illustrator:** [`Artboard.artboardRect`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboard/#artboardartboardrect), [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile), [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype)
 
 ### `textLineRects(tf)`
 
