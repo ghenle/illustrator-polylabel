@@ -96,7 +96,7 @@ When the batch ends, even if it stopped early, the script puts the document back
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
-Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn: [some labels are made smaller or hidden](#labels-with-mycd) instead. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
+Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn: [some labels are made smaller or hidden](#mycd-labeling-criteria) instead. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
 
 Every SVG and PNG has a blank margin around the outermost edge of the map: 5% of its longer side, the same width on all four sides. Labels stay out of the margin. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
@@ -118,6 +118,8 @@ Two layouts work:
 - **Two groups:** the group whose id ends in `with_range` is the map. It may contain *range* paths: several districts merged into one shape, with no `GEOID` and a name such as `28-39, 41-47`. The other group holds every district, stays hidden, and supplies the shape of a selected district that lies inside a range.
 
 ## Labeling criteria
+
+These are the criteria for normal maps. Maps made with **MyCD** ticked have [their own](#mycd-labeling-criteria).
 
 ### Label text
 
@@ -208,7 +210,7 @@ If changing the weight seems to make no difference, check that:
 
 ### Rules that always apply
 
-With **MyCD** ticked, the margin and overlap rules below still hold, but [its own rules](#labels-with-mycd) replace the rest.
+With **MyCD** ticked, the margin and overlap rules below still hold, but [its own rules](#mycd-labeling-criteria) replace the rest.
 
 - Labels stay out of the blank margin around the map. The only exception is a map where a label would otherwise have no clear spot.
 - Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
@@ -248,27 +250,6 @@ Sideways moves are preferred: vertical distance counts double.
 - Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
 - **Inside a range:** the district's path is not drawn. A dot marks its starting point, and a leader line joins the dot to the label. The label prefers a blank area, such as the ocean, over filled districts.
 
-### Labels with MyCD
-
-MyCD replaces the rules above for moving labels. It draws no leader lines, and tries smaller text before hiding a label.
-
-- **The selected label is always shown, at full size.** It goes inside its district if it fits. If the district is at least twice the label's size, the label stays on its starting point. Otherwise it goes right beside the district, or beside the dot that marks a district inside a range, in a blank area if one is near.
-- **Other labels must sit on their own district.** A label is shown only where at least half of it is on its own district, clear of the other labels, the dot and the selected district. A range label can use a spot with 30% on the range if there is no better one.
-- **The smallest districts lose their labels first.** Labels are placed from the largest district to the smallest. A label left out gets a second chance: up to three neighbors may shift within their own districts to make room.
-- **Labels shrink before they are hidden.** If shifting isn't enough, that label and those neighbors may also be smaller: first halfway to their smallest size, then at it.
-
-The smallest size depends on how well the text color stands out from the district's fill, measured as a [W3C contrast ratio](https://www.w3.org/TR/WCAG22/#contrast-minimum) (WCAG 2):
-
-| Contrast ratio | WCAG level | Smallest text in the PNG |
-|---|---|---|
-| 7:1 or more | AAA | 7 px (`mycd_min_font_px_aaa`) |
-| 4.5:1 or more | AA | 8 px (`mycd_min_font_px_aa`) |
-| Less than 4.5:1 | Below AA for normal text | Never made smaller |
-
-WCAG sets contrast levels but no smallest font size, so the 7 px and 8 px limits are this script's own choice. With the default colors, black on `7ea9d6` is 8.5:1, so labels can go down to 7 px. The selected label's `77050b` is 4.7:1 on `7ea9d6` and 10.7:1 on `fbf9c4`.
-
-The run summary lists the hidden labels.
-
 ### Contrast check
 
 Every run checks the text of every label shown, in every mode, against the colors behind it. The check uses the [W3C contrast ratio](https://www.w3.org/TR/WCAG22/#contrast-minimum) (WCAG 2.2, success criterion 1.4.3).
@@ -281,6 +262,7 @@ Every run checks the text of every label shown, in every mode, against the color
 The check doesn't cover district borders, leader lines, or anything else in the document. A transparent PNG placed on a page that isn't white needs its own check for labels off the map. If **Color the districts** is off, the check assumes the fill colors in the settings.
 
 ### Leader lines
+
 - A leader runs from the edge of the text, after a small gap, to the district's starting point. If another label covers that point, it runs to an uncovered part of the district.
 - It matches the label's text color and the border thickness of the district.
 - Spots that would make the leader too short to read as a line are skipped, unless no clean route exists.
@@ -289,7 +271,62 @@ The check doesn't cover district borders, leader lines, or anything else in the 
 
 A label counts as on its district when its center is inside it. A selected label can therefore hang over neighboring districts without a leader line.
 
-With MyCD, a selected label placed beside a small inland district covers part of its neighbors, because no blank area is close enough.
+## MyCD labeling criteria
+
+MyCD makes a small map (308 x 264 px), so its labels follow their own rules. The [label text](#label-text) and [starting point](#starting-point) are the same as above; the rest of this section replaces the rules for moving, resizing and wrapping labels.
+
+### Summary
+
+| | Selected district | Other districts | Ranges |
+|---|---|---|---|
+| **Shown** | Always | If there is a suitable spot | If there is a suitable spot |
+| **Full size** | Twice the normal font size | Twice the normal font size | Twice the normal font size |
+| **Smallest size** | Never smaller | Set by its W3C contrast ratio | Set by its W3C contrast ratio |
+| **Share of the label on its own shape** | No minimum | At least 50% | At least 50%, or 30% if nothing better |
+| **Wrapping** | One line, or two to fit inside its district | One line | One line, or wrapped at its commas |
+| **Leader line** | None | None | None |
+
+Every label shown must also:
+
+- stay out of the 5% margin around the canvas; the empty canvas beside the map may be used
+- keep clear of every other label
+- keep clear of the dot that marks a selected district inside a range
+- pass the [W3C contrast check](#contrast-check): a ratio of 4.5:1 or more against every color behind it. A label that fails is still drawn, and the run summary and log name it
+
+### Placement order
+
+1. **The selected label goes first.** It takes the first of these that works:
+   1. Wholly inside its district, as near its starting point as possible.
+   2. On its starting point, if the district is at least twice the label's size.
+   3. Right beside the district, or beside its dot if it is inside a range, in a blank area if one is near.
+2. **The others follow, from the largest district to the smallest,** so the smallest districts are the first to lose their labels. Each stays on its starting point if it can, or else moves to the nearest suitable spot, preferring one where it fits wholly inside its district. It also keeps off the selected district.
+3. **A label with no spot gets another try.** Up to three neighbors may shift within their own districts to make room.
+4. **If that fails, text gets smaller.** The label and those neighbors may shrink halfway to their smallest size, then all the way to it.
+5. **If there is still no spot, the label is hidden.** The run summary lists the hidden labels.
+
+### Smallest text size
+
+The smallest size depends on how well the text color stands out from the fill of the unselected districts, measured as a [W3C contrast ratio](https://www.w3.org/TR/WCAG22/#contrast-minimum) (WCAG 2):
+
+| Contrast ratio | WCAG level | Smallest text in the PNG |
+|---|---|---|
+| 7:1 or more | AAA | 7 px (`mycd_min_font_px_aaa`) |
+| 4.5:1 or more | AA | 8 px (`mycd_min_font_px_aa`) |
+| Less than 4.5:1 | Below AA for normal text | Never made smaller |
+
+WCAG sets contrast levels but no smallest font size, so the 7 px and 8 px limits are this script's own choice.
+
+With the default colors:
+
+| Text | Behind it | Ratio | Level |
+|---|---|---|---|
+| Other labels, `black` | Unselected district, `7ea9d6` | 8.5:1 | AAA, so they can go down to 7 px |
+| Selected label, `77050b` | Unselected district, `7ea9d6` | 4.7:1 | AA |
+| Selected label, `77050b` | Selected district, `fbf9c4` | 10.7:1 | AAA |
+
+### Known limitation with MyCD
+
+A selected label placed beside a small inland district covers part of its neighbors, because no blank area is close enough.
 
 ## Settings
 
