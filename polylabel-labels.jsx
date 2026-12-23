@@ -1505,6 +1505,8 @@ function shapeTriangles(rings) {
  * @property {number} pngMaxWidth - the PNG's maximum width in pixels
  * @property {number} pngMaxHeight - the PNG's maximum height in pixels
  * @property {boolean} [automated] - set by the driver: no dialogs or alerts
+ * @property {boolean} [restoreOnly] - set by the driver after a batch: put the original art
+ *   back, remove everything the script added, and stop
  * @property {Object} [cache] - set by the driver: { shapes }, the parsed SVG shared by a batch
  */
 
@@ -3562,6 +3564,12 @@ function buildClassedSvg(o) {
         if (!confirm('Could not restore the original art (' + eSnap.message + ').\n\nContinue on the document as it is?')) return;
     }
 
+    if (preset && preset.restoreOnly) {
+        if (!restored) say('The hidden copy of the original art is missing.');
+        removeScriptLayers(null);   // the hidden copy too: the document is as it was
+        return;
+    }
+
     // Art whose bounds define where the SVG sits in the document. After a restore
     // the old selection points at art that was replaced, so it is not used.
     var sel = restored ? null : doc.selection;
@@ -5407,12 +5415,16 @@ function buildClassedSvg(o) {
  * Driver: one interactive run; with Automate ticked, one automated run per entry
  * of the dialog's list (the whole state first, then each GEOID). Each run restores
  * the original art first, so every map starts clean. A log of every run's summary
- * is saved in the output folder.
+ * is saved in the output folder. The batch ends with the document put back as it was
+ * and fitted in the window.
  *
  * @name driver
  * @function
  */
 (function () {
+    // Whether the document matches its file, noted before the script changes anything.
+    var startFile = null;
+    try { if (app.activeDocument.saved && app.activeDocument.fullName.exists) startFile = app.activeDocument.fullName; } catch (eDoc) {}
     var first = polylabelRun(null);
     if (!first || !first.automate) return;
     var o = first.automate, list = o.choices, t0 = new Date().getTime();
@@ -5471,6 +5483,12 @@ function buildClassedSvg(o) {
         }
     } catch (eLog) {}
 
+    var ending = revertDocument();
+    try {
+        app.redraw();
+        app.executeMenuCommand('fitall');   // View > Fit All in Window
+    } catch (eFit) {}
+
     var issues = [];
     for (var j = 0; j < lines.length; j++) if (/; |error|stopped/.test(lines[j])) issues.push(lines[j]);
     alert('Automate ' + (stopped ? 'stopped' : 'finished') + ': processed ' + done + ' of ' + list.length +
@@ -5480,5 +5498,34 @@ function buildClassedSvg(o) {
             (issues.length > 15 ? '\n...and ' + (issues.length - 15) + ' more (see the log).' : '')
             : (stopped ? '' : '\n\nNo problems.')) +
         logNote +
-        '\n\nThe document now shows the last entry; the next run restores the original art.');
+        '\n\n' + ending);
+
+    /**
+     * Puts the document back as it was before the batch. If it matched its file when the script
+     * started, the file is closed without saving and opened again. Otherwise it had changes
+     * that aren't in the file, so they are kept: the original art is restored from the hidden
+     * copy, and the script's layers are removed.
+     *
+     * @returns {string} what was done, for the final message
+     */
+    function revertDocument() {
+        var closed = false;
+        try {
+            if (startFile && startFile.exists) {
+                var level = app.userInteractionLevel;
+                app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
+                try {
+                    app.activeDocument.close(SaveOptions.DONOTSAVECHANGES);
+                    closed = true;
+                    app.open(startFile);
+                } finally { app.userInteractionLevel = level; }
+                return 'The document was reverted to its saved file.';
+            }
+            polylabelRun({ automated: true, restoreOnly: true });
+            return 'The original art was restored. The document had unsaved changes before this run (such as an earlier labeling), so it was not reverted to its file.';
+        } catch (eRev) {
+            return closed ? 'The document was closed without saving, but could not be opened again (' + eRev.message + '). Open it from\n' + startFile.fsName
+                : 'The document could not be reverted (' + eRev.message + '). Use File > Revert, or close it without saving.';
+        }
+    }
 })();

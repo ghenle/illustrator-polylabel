@@ -48,8 +48,10 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 |---|---|---|
 | [`app.documents`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationdocuments) | The open documents. Checked to make sure a map is open. | [`polylabelRun`](#polylabelrunpreset) |
 | [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument) | The document in front, which is the one that gets labeled. | [`polylabelRun`](#polylabelrunpreset) |
-| [`app.redraw()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationredraw) | Makes Illustrator lay out text and update the screen. Text has no reliable size until this runs. | [`redraw`](#redraw) |
-| `app.executeMenuCommand()` | Runs a menu command by its internal name. Used for Pathfinder's Minus Front (`Live Pathfinder Subtract`) and then `expandStyle`. The scripting guide doesn't document this function, so it has no link. | [`subtractFront`](#subtractfrontback-front) |
+| [`app.open()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationopen) | Opens a file. Used to reopen the document after a batch. | [`revertDocument`](#revertdocument) |
+| [`app.userInteractionLevel`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationuserinteractionlevel) | Turns Illustrator's own messages off while the document is reopened. | [`revertDocument`](#revertdocument) |
+| [`app.redraw()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationredraw) | Makes Illustrator lay out text and update the screen. Text has no reliable size until this runs. | [`redraw`](#redraw), [`driver`](#driver) |
+| `app.executeMenuCommand()` | Runs a menu command by its internal name. Used for Pathfinder's Minus Front (`Live Pathfinder Subtract`) and then `expandStyle`, and for View > Fit All in Window (`fitall`). The scripting guide doesn't document this function, so it has no link. | [`subtractFront`](#subtractfrontback-front), [`driver`](#driver) |
 | [`app.textFonts, getByName()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFonts/#textfontsgetbyname) | The installed fonts, searched for a bold font for label 1. | [`label1Font`](#label1font) |
 
 ### Documents and layers
@@ -57,7 +59,9 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | Name | What the script uses it for | Used by |
 |---|---|---|
 | [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection) | The selected art. It sets the map's position, and is cleared before exporting. | [`polylabelRun`](#polylabelrunpreset), [`subtractFront`](#subtractfrontback-front), [`restoreOrSnapshot`](#restoreorsnapshot) |
-| [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname) | The document's file, suggested as the source SVG. | [`polylabelRun`](#polylabelrunpreset) |
+| [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname) | The document's file, suggested as the source SVG. | [`polylabelRun`](#polylabelrunpreset), [`driver`](#driver) |
+| [`Document.saved`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentsaved) | Whether the document has unsaved changes. | [`driver`](#driver) |
+| [`Document.close()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentclose), [`SaveOptions`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#saveoptions) | Closes the document without saving, to revert it. | [`revertDocument`](#revertdocument) |
 | [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers) | The document's top-level layers. | [`polylabelRun`](#polylabelrunpreset), [`addLayers`](#addlayerslayers), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot), [`walk`](#walklayers-prefix), [`removeScriptLayers`](#removescriptlayerskeep), [`newLayer`](#newlayername) |
 | [`Document.groupItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentgroupitems) | Every group in the document, searched for the map group. | [`allContainers`](#allcontainers) |
 | [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile) | Exports the finished map as a PNG. | [`exportPng`](#exportpngfile-options-rect) |
@@ -378,6 +382,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `pngMaxWidth` (number): the PNG's maximum width in pixels
 - `pngMaxHeight` (number): the PNG's maximum height in pixels
 - `automated` (boolean, optional): set by the driver: no dialogs or alerts
+- `restoreOnly` (boolean, optional): set by the driver after a batch: put the original art back, remove everything the script added, and stop
 - `cache` (Object, optional): set by the driver: { shapes }, the parsed SVG shared by a batch
 
 ### Type: `RunResult`
@@ -401,9 +406,16 @@ Does one complete labeling run: restores the original art, shows the setup scree
 
 ### `driver`
 
-An unnamed function that runs as soon as the script loads. Does one interactive run and, if Automate was ticked, one automated run per entry in the list, with a progress window, a log file and a final message.
+An unnamed function that runs as soon as the script loads. Does one interactive run and, if Automate was ticked, one automated run per entry in the list, with a progress window, a log file and a final message. A batch ends with the document put back as it was and fitted in the window.
 
 - **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert)
+
+### `revertDocument()`
+
+*Helper inside the driver.* Puts the document back as it was before the batch. If it matched its file when the script started, the file is closed without saving and opened again. Otherwise it had changes that aren't in the file, so they are kept: the original art is restored from the hidden copy, and the script's layers are removed.
+
+- **Returns** (string): what was done, for the final message
+- **Illustrator:** [`Document.close()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentclose), [`app.open()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationopen), [`app.userInteractionLevel`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationuserinteractionlevel)
 
 ## Styling
 

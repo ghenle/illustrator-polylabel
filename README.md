@@ -23,7 +23,7 @@ Each run goes through these steps:
 9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
 10. **Save the files.** The SVG is built directly from the source shapes. The PNG is exported by Illustrator from the finished map. Both get a blank margin on every side.
 
-With **Automate** on, steps other than the setup screen repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch.
+With **Automate** on, steps other than the setup screen repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch. At the end, the document is put back as it was.
 
 ### How the code is organized
 
@@ -88,6 +88,11 @@ Tick **Automate** and choose an **Output folder** to process every entry in the 
 | `<source>_polylabel-log.txt` | Total runtime and a summary of every map |
 
 Existing files with the same names are replaced.
+
+When the batch ends, even if it stopped early, the script puts the document back and fits everything in the window:
+
+- **If the document had no unsaved changes when you started the script,** it is reverted: closed without saving and opened again from its file.
+- **If it had unsaved changes,** including labels from an earlier run, reverting would lose your own edits. The script restores the original art instead and removes the layers it added.
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
