@@ -147,8 +147,9 @@ var callout_prefer_blank = true;           // put that label in a blank area, of
 // (06.svg, 06.png) when the whole state is chosen.
 var export_classed_svg = true;             // (setup screen) save an SVG whose colors and text sizes can be edited in its <style> block
 var export_png = true;                     // (setup screen) save a PNG image
+var export_margin = 0.05;                  // blank margin on every side of the SVG and PNG, as a share of the drawing's longer side (0.05 = 5%); 0 = none
 var png_scale = 'auto';                    // (setup screen) PNG size in percent, 10 to about 776; 'auto' = png_width_px wide
-var png_width_px = 2400;                   // width of the PNG in pixels when png_scale is 'auto'
+var png_width_px = 2400;                   // width of the PNG in pixels, margin included, when png_scale is 'auto'
 var png_transparent = true;                // true = transparent background, false = white
 var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
 var automate = false;                      // (setup screen) make and save a map for every entry in the district list
@@ -1447,6 +1448,8 @@ function shapeTriangles(rings) {
  *
  * @typedef {Object} ExportData
  * @property {Object} box - the map's bounds: { minX, minY, maxX, maxY }
+ * @property {Object} [frame] - the area the file shows, in the same form (see marginFrame);
+ *   box if left out
  * @property {number} scale - points per SVG unit
  * @property {string} title - the SVG's title
  * @property {CssSettings} css - styling
@@ -3391,6 +3394,26 @@ function escapeXml(s) {
 function fmt(v) { return String(Math.round(v * 100) / 100); }
 
 /**
+ * Finds the area an exported file shows: everything drawn, plus the same blank margin on every
+ * side. Labels can sit outside the map, so they count too.
+ *
+ * @param {Object} box - the map's bounds: { minX, minY, maxX, maxY }
+ * @param {Box[]} boxes - the boxes of everything else drawn, in the same units
+ * @param {number} margin - the margin's width, as a share of the drawing's longer side
+ * @returns {Object} the area: { minX, minY, maxX, maxY }
+ */
+function marginFrame(box, boxes, margin) {
+    var f = { minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY };
+    for (var i = 0; i < boxes.length; i++) {
+        var b = boxes[i];
+        f.minX = Math.min(f.minX, b.x - b.hw); f.maxX = Math.max(f.maxX, b.x + b.hw);
+        f.minY = Math.min(f.minY, b.y - b.hh); f.maxY = Math.max(f.maxY, b.y + b.hh);
+    }
+    var m = Math.max(0, margin) * Math.max(f.maxX - f.minX, f.maxY - f.minY);
+    return { minX: f.minX - m, minY: f.minY - m, maxX: f.maxX + m, maxY: f.maxY + m };
+}
+
+/**
  * Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole
  * dots, styled only through classes. Its size is in points, the same as the map in
  * Illustrator, with y running down.
@@ -3399,7 +3422,7 @@ function fmt(v) { return String(Math.round(v * 100) / 100); }
  * @returns {string} the SVG file's text
  */
 function buildClassedSvg(o) {
-    var s = o.scale, b = o.box, w = (b.maxX - b.minX) * s, h = (b.maxY - b.minY) * s, out = [], i, j, k;
+    var s = o.scale, b = o.box, f = o.frame || b, out = [], i, j, k;
     /**
      * Converts a source x coordinate to the exported SVG.
      *
@@ -3425,8 +3448,9 @@ function buildClassedSvg(o) {
     }
     out.push('<?xml version="1.0" encoding="UTF-8"?>');
     // No fixed width/height: the viewBox sets the drawing's coordinates (points)
-    // and the SVG scales to its container, centered, without distortion.
-    out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + fmt(w) + ' ' + fmt(h) + '" preserveAspectRatio="xMidYMid meet">');
+    // and the SVG scales to its container, centered, without distortion. The map's top
+    // left corner is 0,0, so a margin starts at negative coordinates.
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + X(f.minX) + ' ' + Y(f.minY) + ' ' + fmt((f.maxX - f.minX) * s) + ' ' + fmt((f.maxY - f.minY) * s) + '" preserveAspectRatio="xMidYMid meet">');
     if (o.title) out.push('  <title>' + escapeXml(o.title) + '</title>');
     out.push('  <style>\n    ' + buildCss(o.css) + '\n  </style>');
     out.push('  <g id="districts">');
@@ -3633,6 +3657,7 @@ function buildClassedSvg(o) {
     opts.fontSize = sizeFrom(opts.fontSize, autoSizes.font);
     opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
     opts.precision = sizeFrom(opts.precision, autoSizes.precision);
+    var pngAuto = String(opts.pngScale).toLowerCase() === 'auto';
     opts.pngScale = sizeFrom(opts.pngScale, autoSizes.pngScale);
     var style;
     try { style = {
@@ -4027,6 +4052,13 @@ function buildClassedSvg(o) {
     if (leaderLayer.pageItems.length === 0) leaderLayer.remove();
     markTime('moving + leaders');
 
+    // Everything drawn besides the map, so the files' blank margin goes around it too.
+    var drawnBoxes = [];
+    for (var db = 0; db < labelRecs.length; db++) drawnBoxes.push(boxFromAI(labelRecs[db].tf.geometricBounds));
+    for (db = 0; db < exportDots.length; db++) {
+        drawnBoxes.push({ x: exportDots[db].x, y: exportDots[db].y, hw: exportDots[db].r / scale, hh: exportDots[db].r / scale });
+    }
+
     // Save the classed SVG in the output folder, or next to the source: <GEOID>.svg
     var exportNote = '';
     if (opts.exportSvg) {
@@ -4040,7 +4072,7 @@ function buildClassedSvg(o) {
             // Never write over the source SVG itself.
             if (outFile.fsName.toLowerCase() === srcFile.fsName.toLowerCase()) outFile = new File(outDir + '/' + svgName + '_labeled.svg');
             var svgOut = buildClassedSvg({
-                box: sb, scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
+                box: sb, frame: marginFrame(sb, drawnBoxes, export_margin), scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
                 css: {
                     defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
                     selFill: hexColor(selected_path_fill), selStroke: hexColor(selected_path_stroke_color), selWidth: style.sel.width,
@@ -4088,9 +4120,18 @@ function buildClassedSvg(o) {
             var pct = Math.max(10, Math.min(776, opts.pngScale));
             doc.selection = null;
             // Export to a plain-named temporary file, check it is a complete PNG, and
-            // only then copy it to the chosen name. If the first export is not a valid
-            // PNG, try again at 100% cropped to the artboard.
+            // only then copy it to the chosen name. The blank margin is made by exporting
+            // the artboard, resized for the moment to the drawing plus its margin. If that
+            // doesn't give a valid PNG, try again cropped to the visible art, then at 100%
+            // cropped to the artboard as it was.
             var attempts = [{ scale: pct, clip: false }, { scale: 100, clip: true }];
+            if (export_margin > 0) {
+                // The document's bounds take in any other art, such as a legend.
+                var area = marginFrame(sb, drawnBoxes.concat([boxFromAI(doc.visibleBounds)]), export_margin);
+                var areaWidth = (area.maxX - area.minX) * scale;
+                attempts.unshift({ scale: pngAuto ? Math.max(10, Math.min(776, png_width_px / areaWidth * 100)) : pct, clip: true,
+                    rect: toAI(area.minX, area.minY).concat(toAI(area.maxX, area.maxY)) });
+            }
             var png = null, used = null, lastProblem = '';
             for (var at = 0; at < attempts.length && !png; at++) {
                 var tmp = new File(Folder.temp.fsName + '/polylabel_export_' + new Date().getTime() + '.png');
@@ -4100,7 +4141,7 @@ function buildClassedSvg(o) {
                 po24.artBoardClipping = attempts[at].clip;   // false: crop to the visible art
                 po24.horizontalScale = attempts[at].scale;
                 po24.verticalScale = attempts[at].scale;
-                try { doc.exportFile(tmp, ExportType.PNG24, po24); } catch (eX) { lastProblem = eX.message; continue; }
+                try { exportPng(tmp, po24, attempts[at].rect); } catch (eX) { lastProblem = eX.message; continue; }
                 var info = pngInfo(tmp);
                 if (info.ok) { png = tmp; used = attempts[at]; used.info = info; }
                 else { lastProblem = info.problem; try { tmp.remove(); } catch (eR) {} }
@@ -4112,8 +4153,9 @@ function buildClassedSvg(o) {
             var check = pngInfo(pngFile);
             if (!check.ok) throw new Error('the saved file is not a valid PNG (' + check.problem + ').');
             markTime('PNG export');
-            exportNote += '\nSaved the PNG (' + check.width + ' x ' + check.height + ' px, ' + used.scale + '%' +
-                (used.clip ? ', cropped to the artboard: the first export was not a valid PNG' : '') + '): ' + pngFile.fsName;
+            exportNote += '\nSaved the PNG (' + check.width + ' x ' + check.height + ' px, ' + Math.round(used.scale * 10) / 10 + '%' +
+                (used.rect ? '' : export_margin > 0 ? ', without the blank margin: Illustrator could not export it (' + lastProblem + ')'
+                    : used.clip ? ', cropped to the artboard: the first export was not a valid PNG' : '') + '): ' + pngFile.fsName;
         } catch (ePng) {
             exportNote += ePng.canceled ? '\nPNG not saved (canceled).' : '\nCould not save the PNG: ' + ePng.message;
         }
@@ -4486,6 +4528,35 @@ function buildClassedSvg(o) {
      * @returns {Point} the point, in SVG units
      */
     function fromAI(x, y) { return [sb.minX + (x - ab[0]) / scale, sb.minY + (ab[1] - y) / scale]; }
+    /**
+     * Converts bounds from Illustrator into a box in SVG units.
+     *
+     * @param {number[]} r - the bounds in points: [left, top, right, bottom]
+     * @returns {Box} the box
+     */
+    function boxFromAI(r) {
+        var a = fromAI(r[0], r[1]), b = fromAI(r[2], r[3]);
+        return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, hw: Math.abs(b[0] - a[0]) / 2, hh: Math.abs(b[1] - a[1]) / 2 };
+    }
+    /**
+     * Exports the document as a PNG. Given an area, resizes the active artboard to it for the
+     * export only, and always puts the artboard back.
+     *
+     * @param {File} file - the file to write
+     * @param {ExportOptionsPNG24} options - the PNG's settings
+     * @param {number[]} [rect] - the area in points: [left, top, right, bottom]
+     * @throws {Error} if Illustrator can't resize the artboard or export the file
+     */
+    function exportPng(file, options, rect) {
+        if (!rect) { doc.exportFile(file, ExportType.PNG24, options); return; }
+        var board = doc.artboards[doc.artboards.getActiveArtboardIndex()], was = board.artboardRect;
+        try {
+            board.artboardRect = rect;
+            doc.exportFile(file, ExportType.PNG24, options);
+        } finally {
+            board.artboardRect = was;
+        }
+    }
 
     /**
      * Measures the letters actually drawn, one box per line of text, using a temporary

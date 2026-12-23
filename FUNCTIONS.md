@@ -60,7 +60,10 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname) | The document's file, suggested as the source SVG. | [`polylabelRun`](#polylabelrunpreset) |
 | [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers) | The document's top-level layers. | [`polylabelRun`](#polylabelrunpreset), [`addLayers`](#addlayerslayers), [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot), [`walk`](#walklayers-prefix), [`removeScriptLayers`](#removescriptlayerskeep), [`newLayer`](#newlayername) |
 | [`Document.groupItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentgroupitems) | Every group in the document, searched for the map group. | [`allContainers`](#allcontainers) |
-| [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile) | Exports the finished map as a PNG. | [`polylabelRun`](#polylabelrunpreset) |
+| [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile) | Exports the finished map as a PNG. | [`exportPng`](#exportpngfile-options-rect) |
+| [`Document.visibleBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentvisiblebounds) | The bounds of all the document's art, used to frame the PNG. | [`polylabelRun`](#polylabelrunpreset) |
+| [`Document.artboards`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentartboards), [`getActiveArtboardIndex()`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboards/#artboardsgetactiveartboardindex) | The artboard that gets exported. | [`exportPng`](#exportpngfile-options-rect) |
+| [`Artboard.artboardRect`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboard/#artboardartboardrect) | The artboard's position and size, changed during the export to add the blank margin. | [`exportPng`](#exportpngfile-options-rect) |
 | [`ExportOptionsPNG24`](https://ai-scripting.docsforadobe.dev/jsobjref/ExportOptionsPNG24/#exportoptionspng24artboardclipping) | The PNG's scale, transparency, anti-aliasing and cropping. | [`polylabelRun`](#polylabelrunpreset) |
 | [`Layers.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layers/#layersadd) | Adds a layer for labels, leaders, dots or the snapshot. | [`restoreOrSnapshot`](#restoreorsnapshot), [`takeSnapshot`](#takesnapshot), [`newLayer`](#newlayername) |
 | [`Layer.visible, Layer.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layervisible) | Shows, hides, locks or unlocks a layer. | [`setContainerHidden`](#setcontainerhiddenc-hide), [`collectLayerItems`](#collectlayeritemslayers-out), [`takeSnapshot`](#takesnapshot), [`withLayerOpen`](#withlayeropenlayer-fn), [`removeScriptLayers`](#removescriptlayerskeep) |
@@ -111,7 +114,7 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod) | Bring to front or send to back. | [`polylabelRun`](#polylabelrunpreset), [`takeSnapshot`](#takesnapshot) |
 | [`Justification`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#justification) | Text alignment. | [`setFrameText`](#setframetexttf-text-size-color-font) |
 | [`StrokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokecap) | The shape of a line's ends. | [`polylabelRun`](#polylabelrunpreset) |
-| [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype) | The export file type. | [`polylabelRun`](#polylabelrunpreset) |
+| [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype) | The export file type. | [`exportPng`](#exportpngfile-options-rect) |
 
 ### ScriptUI and ExtendScript
 
@@ -336,6 +339,7 @@ Values for the exported SVG's style block. Colors are CSS colors; sizes are in p
 Everything drawn in the exported SVG. Positions are in SVG units and dot radii in points.
 
 - `box` (Object): the map's bounds: { minX, minY, maxX, maxY }
+- `frame` (Object, optional): the area the file shows, in the same form (see `marginFrame`); `box` if left out
 - `scale` (number): points per SVG unit
 - `title` (string): the SVG's title
 - `css` (CssSettings): styling
@@ -392,7 +396,7 @@ Does one complete labeling run: restores the original art, shows the setup scree
 - `preset` (RunOptions or null): null for an interactive run, or the options of an automated run
 - **Returns** (Object or RunResult or undefined): { automate: RunOptions } when Automate was ticked; a RunResult from an automated run; otherwise nothing
 - **Throws** (Object): { polylabelAbort, message } when an automated run can't continue
-- **Illustrator:** [`app.documents`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationdocuments), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert), [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument), [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm), [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection), [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname), [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred), [`PageItem.geometricBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemgeometricbounds), [`zOrder()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemzorder), [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod), [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement), [`PageItem.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemlocked), [`PathItems.ellipse()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsellipse), [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor), [`PageItem.translate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtranslate), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`PathItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsadd), [`PathItem.setEntirePath()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemsetentirepath), [`StrokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokecap), [`Layer.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerremove), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`File.saveDlg()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filesavedlg), [`$.os`](https://extendscript.docsforadobe.dev/extendscript-tools-features/dollar-object/#os), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/), [`ExportOptionsPNG24`](https://ai-scripting.docsforadobe.dev/jsobjref/ExportOptionsPNG24/#exportoptionspng24artboardclipping), [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile), [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype), [`File.copy(), remove()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filecopy)
+- **Illustrator:** [`app.documents`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationdocuments), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert), [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument), [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm), [`Document.selection`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentselection), [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`Document.fullName`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentfullname), [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`PageItem.hidden`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemhidden), [`Document.layers`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentlayers), [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred), [`PageItem.geometricBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemgeometricbounds), [`zOrder()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemzorder), [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod), [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`ElementPlacement`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#elementplacement), [`PageItem.locked`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemlocked), [`PathItems.ellipse()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsellipse), [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor), [`PageItem.translate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtranslate), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`PathItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItems/#pathitemsadd), [`PathItem.setEntirePath()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemsetentirepath), [`StrokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokecap), [`Layer.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerremove), [`Layer.pageItems, GroupItem.pageItems`](https://ai-scripting.docsforadobe.dev/jsobjref/Layer/#layerpageitems), [`File.saveDlg()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filesavedlg), [`$.os`](https://extendscript.docsforadobe.dev/extendscript-tools-features/dollar-object/#os), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/), [`ExportOptionsPNG24`](https://ai-scripting.docsforadobe.dev/jsobjref/ExportOptionsPNG24/#exportoptionspng24artboardclipping), [`Document.visibleBounds`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentvisiblebounds), [`File.copy(), remove()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#filecopy)
 
 ### `driver`
 
@@ -1384,6 +1388,15 @@ Formats a number for the SVG, with at most two decimals.
 - `v` (number): the number
 - **Returns** (string): the text
 
+### `marginFrame(box, boxes, margin)`
+
+Finds the area an exported file shows: everything drawn, plus the same blank margin on every side. Labels can sit outside the map, so they count too.
+
+- `box` (Object): the map's bounds: { minX, minY, maxX, maxY }
+- `boxes` (Box[]): the boxes of everything else drawn, in the same units
+- `margin` (number): the margin's width, as a share of the drawing's longer side
+- **Returns** (Object): the area: { minX, minY, maxX, maxY }
+
 ### `buildClassedSvg(o)`
 
 Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole dots, styled only through classes. Its size is in points, the same as the map in Illustrator, with y running down.
@@ -1633,6 +1646,23 @@ Converts a document point to an SVG point.
 - `x` (number): x in points
 - `y` (number): y in points
 - **Returns** (Point): the point, in SVG units
+
+### `boxFromAI(r)`
+
+Converts bounds from Illustrator into a box in SVG units.
+
+- `r` (number[]): the bounds in points: [left, top, right, bottom]
+- **Returns** (Box): the box
+
+### `exportPng(file, options, rect)`
+
+Exports the document as a PNG. Given an area, resizes the active artboard to it for the export only, and always puts the artboard back.
+
+- `file` (File): the file to write
+- `options` (ExportOptionsPNG24): the PNG's settings
+- `rect` (number[], optional): the area in points: [left, top, right, bottom]
+- **Throws** (Error): if Illustrator can't resize the artboard or export the file
+- **Illustrator:** [`Document.artboards`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentartboards), [`Artboard.artboardRect`](https://ai-scripting.docsforadobe.dev/jsobjref/Artboard/#artboardartboardrect), [`Document.exportFile()`](https://ai-scripting.docsforadobe.dev/jsobjref/Document/#documentexportfile), [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype)
 
 ### `textLineRects(tf)`
 
