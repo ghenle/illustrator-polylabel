@@ -271,6 +271,7 @@ A label to place, in SVG units.
 - `alt` (number): index of the wrapping in use
 - `bounds` (number[], optional): its shape's bounds, once worked out
 - `spots` (Array, optional): possible spots on its shape, once worked out
+- `minScale` (number, optional): with MyCD: the smallest size it may take, as a share of full size
 
 ### Type: `Placement`
 
@@ -338,6 +339,7 @@ Values for the exported SVG's style block. Colors are CSS colors; sizes are in p
 - `bold` (boolean): true for a bold label 1
 - `fontFamily` (string): CSS font list
 - `shrink` (number): most a label may shrink
+- `sizes` (number[], optional): with MyCD: the smaller sizes used, as shares of full size
 - `leaderColor` (string or null): color for every leader, or null to match the labels
 - `leaderWidth` (number or null): width for every leader, or null to match the borders
 
@@ -440,6 +442,44 @@ Converts a color setting to CSS form.
 - `setting` (string): a color (see parseColor)
 - **Returns** (string): such as "#7ea9d6"
 - **Throws** (Error): if the setting isn't a color
+
+### `relativeLuminance(setting)`
+
+Works out a color's relative luminance, as WCAG 2 defines it.
+
+- `setting` (string): a color (see parseColor)
+- **Returns** (number): 0 for black to 1 for white
+
+### `contrastRatio(a, b)`
+
+Works out the WCAG 2 contrast ratio of two colors.
+
+- `a` (string): a color (see parseColor)
+- `b` (string): the other color
+- **Returns** (number): 1 (no contrast) to 21 (black on white)
+
+### `lowestContrast(text, fills)`
+
+Finds a text color's lowest contrast ratio against the fills it may sit on.
+
+- `text` (string): the text color
+- `fills` (string[]): the fill colors
+- **Returns** (number): the lowest ratio
+
+### `contrastText(ratio)`
+
+Words a contrast ratio for the run summary, with the WCAG 2 level it meets for text of any size.
+
+- `ratio` (number): the contrast ratio
+- **Returns** (string): such as "8.5:1 (AAA)"
+
+### `smallestScale(ratio, fullPx)`
+
+Works out how small a MyCD label may be, from its contrast ratio.
+
+- `ratio` (number): the label's lowest WCAG 2 contrast ratio
+- `fullPx` (number): its full font size in pixels of the PNG
+- **Returns** (number): the smallest size to use, as a share of full size: 1 = never smaller
 
 ### `autoStrokeWidths(mapWidthPt)`
 
@@ -1409,7 +1449,7 @@ Places labels without leader lines, for small maps (MyCD). The selected label is
 
 - The selected label goes inside its district if it fits there. If it covers no more than half of a district it doesn't fit, it stays on its label point. Otherwise it goes right beside the district, or beside the dot that marks it, in a blank area if one is near.
 - The others are placed from the largest district to the smallest, so where labels compete for space, the smallest districts lose theirs first. A label needs a spot where at least o.minOnDistrict of it is on its own district, clear of other labels and of the selected district. A range label with no such spot may use one with o.minOnRange of it on the range.
-- A label left out gets a second chance: up to three neighbors may shift within their own districts to make room for it.
+- A label left out gets a second chance: up to three neighbors may shift within their own districts to make room for it. If that fails, it and those neighbors may also be smaller: first halfway to their smallest size (minScale), then at it.
 
 - `items` (LabelItem[]): the labels to place
 - `o` (PlacementOptions): the options
@@ -1457,10 +1497,10 @@ Places labels without leader lines, for small maps (MyCD). The selected label is
 
 ### `versions(it)`
 
-*Helper inside `placeWithoutLeaders`.* Gets a label's versions, fewest lines first.
+*Helper inside `placeWithoutLeaders`.* Gets the versions a label may use at the current level: largest text first, then fewest lines. The selected label stays at full size.
 
 - `it` (LabelItem): the label
-- **Returns** (LabelVersion[]): its versions, or just its size
+- **Returns** (Object[]): its versions: { w, h, alt, scale }
 
 ### `districtSpots(it)`
 

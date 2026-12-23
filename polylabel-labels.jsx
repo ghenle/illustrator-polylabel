@@ -164,6 +164,14 @@ var mycd_font_scale = 2;
 // least this share of it is on its own district (0.5 = half).
 var mycd_min_on_district = 0.5;
 var mycd_min_on_range = 0.3;               // the same for a range label that has no spot at that share
+// Before hiding a label, MyCD tries smaller text. How small depends on how well the text color
+// stands out from the fills behind it, as a W3C (WCAG 2) contrast ratio. WCAG names no smallest
+// font size, so the two pixel sizes are this script's own; lower them to fit more labels in.
+//   7:1 or more (level AAA)     down to mycd_min_font_px_aaa
+//   4.5:1 or more (level AA)    down to mycd_min_font_px_aa
+//   less than 4.5:1             never smaller: WCAG allows that only for large text
+var mycd_min_font_px_aaa = 7;              // smallest text, in pixels of the PNG
+var mycd_min_font_px_aa = 8;
 var png_transparent = true;                // true = transparent background, false = white
 var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
 var automate = false;                      // (setup screen) make and save a map for every entry in the district list
@@ -222,6 +230,69 @@ function hexColor(setting) {
     var c = parseColor(setting), out = '#';
     for (var i = 0; i < 3; i++) out += (c[i] < 16 ? '0' : '') + c[i].toString(16);
     return out;
+}
+
+/**
+ * Works out a color's relative luminance, as WCAG 2 defines it.
+ *
+ * @param {string} setting - a color (see parseColor)
+ * @returns {number} 0 for black to 1 for white
+ */
+function relativeLuminance(setting) {
+    var c = parseColor(setting), share = [0.2126, 0.7152, 0.0722], sum = 0;
+    for (var i = 0; i < 3; i++) {
+        var v = c[i] / 255;
+        sum += share[i] * (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    }
+    return sum;
+}
+
+/**
+ * Works out the WCAG 2 contrast ratio of two colors.
+ *
+ * @param {string} a - a color (see parseColor)
+ * @param {string} b - the other color
+ * @returns {number} 1 (no contrast) to 21 (black on white)
+ */
+function contrastRatio(a, b) {
+    var x = relativeLuminance(a), y = relativeLuminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/**
+ * Finds a text color's lowest contrast ratio against the fills it may sit on.
+ *
+ * @param {string} text - the text color
+ * @param {string[]} fills - the fill colors
+ * @returns {number} the lowest ratio
+ */
+function lowestContrast(text, fills) {
+    var low = Infinity;
+    for (var i = 0; i < fills.length; i++) low = Math.min(low, contrastRatio(text, fills[i]));
+    return low;
+}
+
+/**
+ * Words a contrast ratio for the run summary, with the WCAG 2 level it meets for text of any size.
+ *
+ * @param {number} ratio - the contrast ratio
+ * @returns {string} such as "8.5:1 (AAA)"
+ */
+function contrastText(ratio) {
+    // Rounded down, so a ratio just short of a level never reads as if it met it.
+    return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : ratio >= 4.5 ? 'AA' : 'below AA') + ')';
+}
+
+/**
+ * Works out how small a MyCD label may be, from its contrast ratio.
+ *
+ * @param {number} ratio - the label's lowest WCAG 2 contrast ratio
+ * @param {number} fullPx - its full font size in pixels of the PNG
+ * @returns {number} the smallest size to use, as a share of full size: 1 = never smaller
+ */
+function smallestScale(ratio, fullPx) {
+    var px = ratio >= 7 ? mycd_min_font_px_aaa : ratio >= 4.5 ? mycd_min_font_px_aa : fullPx;
+    return Math.min(1, Math.ceil(1000 * px / fullPx) / 1000);
 }
 
 /**
@@ -355,8 +426,8 @@ function buildCss(css) {
         '.label-2 { fill: ' + css.defLabel + '; }',
         // labels set slightly smaller to separate them or fit their path
         (function () {
-            var st = shrinkSteps(css.shrink), r = [];
-            for (var q = 1; q < st.length; q++)
+            var st = css.sizes || shrinkSteps(css.shrink), r = [];
+            for (var q = css.sizes ? 0 : 1; q < st.length; q++)
                 r.push('.size-' + Math.round(st[q] * 1000) + ' { font-size: ' + fmt(css.fontSize * st[q]) + 'px; }');
             return r.join('\n    ');
         })(),
@@ -1396,6 +1467,7 @@ function shapeTriangles(rings) {
  * @property {number} alt - index of the wrapping in use
  * @property {number[]} [bounds] - its shape's bounds, once worked out
  * @property {Array} [spots] - possible spots on its shape, once worked out
+ * @property {number} [minScale] - with MyCD: the smallest size it may take, as a share of full size
  */
 
 /**
@@ -1472,6 +1544,7 @@ function shapeTriangles(rings) {
  * @property {boolean} bold - true for a bold label 1
  * @property {string} fontFamily - CSS font list
  * @property {number} shrink - most a label may shrink
+ * @property {number[]} [sizes] - with MyCD: the smaller sizes used, as shares of full size
  * @property {string|null} leaderColor - color for every leader, or null to match the labels
  * @property {number|null} leaderWidth - width for every leader, or null to match the borders
  */
@@ -3437,7 +3510,8 @@ function resolveLabelsOnce(items, o, order) {
  *   o.minOnDistrict of it is on its own district, clear of other labels and of the selected
  *   district. A range label with no such spot may use one with o.minOnRange of it on the range.
  * - A label left out gets a second chance: up to three neighbors may shift within their own
- *   districts to make room for it.
+ *   districts to make room for it. If that fails, it and those neighbors may also be smaller:
+ *   first halfway to their smallest size (minScale), then at it.
  *
  * @param {LabelItem[]} items - the labels to place
  * @param {PlacementOptions} o - the options
@@ -3445,7 +3519,7 @@ function resolveLabelsOnce(items, o, order) {
  *   label to leave out, and 'beside' for a selected label next to its district
  */
 function placeWithoutLeaders(items, o) {
-    var gap = o.gap || 0, vw = Math.max(1, o.vertical || 1), placed = [], out = [], sel = null, order = [], i;
+    var gap = o.gap || 0, vw = Math.max(1, o.vertical || 1), placed = [], out = [], sel = null, order = [], level = 0, i;
     for (i = 0; i < items.length; i++) { out.push({ x: items[i].x, y: items[i].y, where: 'hidden', leader: null }); order.push(i); }
     order.sort(function (a, b) {
         if (!!items[a].fixed !== !!items[b].fixed) return items[a].fixed ? -1 : 1;
@@ -3458,7 +3532,8 @@ function placeWithoutLeaders(items, o) {
         else spot = findSpot(items[order[i]], placed);
         if (spot) put(order[i], spot);
     }
-    for (var round = 0, again = true; round < 3 && again; round++) {
+    // Level 0 is full size, 1 halfway to the smallest size, 2 the smallest.
+    for (level = 0; level < 3; level++) for (var round = 0, again = true; round < 3 && again; round++) {
         again = false;
         for (i = 0; i < order.length; i++) {
             var left = items[order[i]];
@@ -3481,6 +3556,7 @@ function placeWithoutLeaders(items, o) {
     function put(idx, s) {
         out[idx] = { x: s.x, y: s.y, where: s.where, leader: null };
         if (s.alt !== undefined) out[idx].alt = s.alt;
+        if (s.scale < 1) out[idx].scale = s.scale;
         placed.push({ x: s.x, y: s.y, hw: s.hw, hh: s.hh, idx: idx });
     }
     /**
@@ -3536,12 +3612,25 @@ function placeWithoutLeaders(items, o) {
         return n >= need;
     }
     /**
-     * Gets a label's versions, fewest lines first.
+     * Gets the versions a label may use at the current level: largest text first, then fewest
+     * lines. The selected label stays at full size.
      *
      * @param {LabelItem} it - the label
-     * @returns {LabelVersion[]} its versions, or just its size
+     * @returns {Object[]} its versions: { w, h, alt, scale }
      */
-    function versions(it) { return it.alts && it.alts.length ? it.alts : [{ w: it.w, h: it.h }]; }
+    function versions(it) {
+        if (!it.sized) {
+            var base = it.alts && it.alts.length ? it.alts : [{ w: it.w, h: it.h }], least = it.fixed ? 1 : it.minScale || 1;
+            var steps = least < 1 ? [1, Math.round(500 * (1 + least)) / 1000, least] : [1];
+            it.sized = [];
+            for (var n = 0, all = []; n < steps.length; n++) {
+                for (var a = 0; a < base.length; a++)
+                    all.push({ w: base[a].w * steps[n], h: base[a].h * steps[n], alt: it.alts ? a : undefined, scale: steps[n] });
+                it.sized.push(all.slice(0));
+            }
+        }
+        return it.sized[Math.min(level, it.sized.length - 1)];
+    }
     /**
      * Lists spots on a label's district, nearest its label point first, preferring sideways
      * moves. Worked out once.
@@ -3628,7 +3717,7 @@ function placeWithoutLeaders(items, o) {
      *
      * @param {LabelItem} it - the label
      * @param {Box[]} boxes - the labels to keep clear of
-     * @returns {Object|null} { x, y, hw, hh, where, alt }, or null if there is none
+     * @returns {Object|null} { x, y, hw, hh, where, alt, scale }, or null if there is none
      */
     function findSpot(it, boxes) {
         var vs = versions(it), p;
@@ -3637,8 +3726,7 @@ function placeWithoutLeaders(items, o) {
             for (var s = 0; (p = spotAt(it, s)); s++) {
                 var cx = p[0], cy = p[1];
                 if (overlapping(cx, cy, hw, hh, boxes).length || !known(it, v, s).ok) continue;
-                var r = { x: cx, y: cy, hw: hw, hh: hh, where: s === 0 ? 'pole' : 'boundary' };
-                if (it.alts) r.alt = v;
+                var r = { x: cx, y: cy, hw: hw, hh: hh, where: s === 0 ? 'pole' : 'boundary', alt: vs[v].alt, scale: vs[v].scale };
                 if (s === 0) return r;
                 if (fitsAt(it, v, s)) { r.where = 'inside'; return r; }
                 if (!partly) partly = r;
@@ -3673,8 +3761,7 @@ function placeWithoutLeaders(items, o) {
                 if (m) { m.idx = hit[k].idx; moves.push(m); boxes.push(m); } else ok = false;
             }
             if (!ok) continue;
-            var me = { x: cx, y: cy, hw: hw, hh: hh, where: s === 0 ? 'pole' : (fitsAt(it, v, s) ? 'inside' : 'boundary') };
-            if (it.alts) me.alt = v;
+            var me = { x: cx, y: cy, hw: hw, hh: hh, where: s === 0 ? 'pole' : (fitsAt(it, v, s) ? 'inside' : 'boundary'), alt: vs[v].alt, scale: vs[v].scale };
             var keep = [];
             for (k = 0; k < boxes.length; k++) {
                 var mine = boxes[k].idx === idx;
@@ -4439,14 +4526,23 @@ function buildClassedSvg(o) {
     // no clear spot on their path move to the nearest clear area with a leader
     // line in the label's own text color. ----
     var shiftedIn = 0, shiftedOut = 0, unresolved = 0, crossing = 0, selMoved = '', exportLeaders = [], shrunk = 0, unwrapped = 0;
-    var hiddenNames = [];
+    var hiddenNames = [], defScale = 1, fullPx = 0, defRatio = 0, selRatio = 0, sizesUsed = [], smallest = 1;
     if ((shift_overlapping_labels && labelRecs.length > 1) || marker || opts.hideLabels) {
+        // MyCD: how small a label may be, from the contrast of its text with the fill it sits on.
+        // The PNG's scale turns points into pixels. The selected label stays at full size.
+        if (opts.hideLabels) {
+            var fr = exportFrame(sb, [], export_margin, opts.canvas);
+            var fullPx = opts.fontSize / scale * opts.canvas.width / (fr.maxX - fr.minX);
+            defRatio = lowestContrast(default_label_fill, [default_path_fill]);
+            selRatio = lowestContrast(selected_label_fill, [selected_path_fill, default_path_fill]);
+            defScale = smallestScale(defRatio, fullPx);
+        }
         var items = [];
         for (var lr = 0; lr < labelRecs.length; lr++) {
             var rec = labelRecs[lr], gbL = rec.tf.geometricBounds;
             items.push({ x: rec.pole.x, y: rec.pole.y, w: Math.abs(gbL[2] - gbL[0]) / scale, h: Math.abs(gbL[1] - gbL[3]) / scale,
                 rings: rec.rings, area: ringsArea(rec.rings), fixed: rec.fixed, range: !!rec.range, callout: !!rec.callout,
-                alts: rec.alts, alt: rec.alt || 0 });
+                alts: rec.alts, alt: rec.alt || 0, minScale: rec.fixed ? 1 : defScale });
         }
         var area = labelArea(sb, export_margin, opts.canvas);
         var diag = Math.sqrt(Math.pow(area.maxX - area.minX, 2) + Math.pow(area.maxY - area.minY, 2));
@@ -4494,6 +4590,9 @@ function buildClassedSvg(o) {
                 rcA.tf.textRange.characterAttributes.size = opts.fontSize * shrinkA;
                 rcA.exp.sizeClass = 'size-' + Math.round(shrinkA * 1000);
                 rcA.exp.classes += ' ' + rcA.exp.sizeClass;
+                if (shrinkA < smallest) smallest = shrinkA;
+                for (var su = 0; su < sizesUsed.length && sizesUsed[su] !== shrinkA; su++) {}
+                if (su === sizesUsed.length) sizesUsed.push(shrinkA);
                 shrunk++; changed[lr] = true;
             }
             if (changed[lr]) anyChange = true;
@@ -4565,7 +4664,7 @@ function buildClassedSvg(o) {
                     defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
                     selFill: hexColor(selected_path_fill), selStroke: hexColor(selected_path_stroke_color), selWidth: style.sel.width,
                     defLabel: hexColor(default_label_fill), selLabel: hexColor(selected_label_fill),
-                    fontSize: opts.fontSize, bold: label_1_bold, fontFamily: css_font_family, shrink: label_shrink_max,
+                    fontSize: opts.fontSize, bold: label_1_bold, fontFamily: css_font_family, shrink: label_shrink_max, sizes: opts.hideLabels ? sizesUsed : null,
                     leaderColor: leader_line_color === 'auto' ? null : hexColor(leader_line_color),
                     leaderWidth: leader_line_width === 'auto' ? null : strokeWidthFrom(leader_line_width, style.def.width)
                 },
@@ -4676,7 +4775,9 @@ function buildClassedSvg(o) {
             selMoved === 'beside' ? 'beside its district, which is too small to hold it.' : 'within its district so it doesn\'t cover other labels.') : '') +
         (hiddenNames.length ? '\n' + hiddenNames.length + ' label(s) hidden (MyCD) because they had no clear spot on their own district: ' + hiddenNames.join(', ') + '.' : '') +
         (unwrapped ? '\n' + unwrapped + ' wrapped label(s) put back on fewer lines, which left more space between labels.' : '') +
-        (shrunk ? '\n' + shrunk + ' label(s) set up to ' + Math.round(label_shrink_max * 100) + '% smaller to separate them or fit their path.' : '') +
+        (shrunk ? '\n' + shrunk + (opts.hideLabels ? ' label(s) set smaller to show more of them, the smallest at ' + Math.round(fullPx * smallest * 10) / 10 + ' px in the PNG instead of ' + Math.round(fullPx * 10) / 10 + ' px.' :
+            ' label(s) set up to ' + Math.round(label_shrink_max * 100) + '% smaller to separate them or fit their path.') : '') +
+        (opts.hideLabels ? '\nW3C contrast ratio: ' + contrastText(selRatio) + ' for the selected label, ' + contrastText(defRatio) + ' for the others.' : '') +
         (crossing ? '\n' + crossing + ' leader line(s) had no route clear of other labels and cross one.' : '') +
         (unresolved ? '\n' + unresolved + ' label(s) could not find any clear spot and were left on their center.' : '') +
         (boldMissing ? '\nNo bold font found, so label 1 is in the regular font.' : '') +
@@ -5703,7 +5804,7 @@ function buildClassedSvg(o) {
         var cdRow = pf.add('group');
         var cdBox = cdRow.add('checkbox', undefined, 'MyCD');
         cdBox.value = mycd;
-        cdBox.helpTip = 'Sets the PNG size above, fills any unused space with empty canvas, and multiplies the label font size, typed or auto. No leader lines are drawn: labels that do not fit are hidden, smallest districts first, but never the selected one. This applies to the document and the SVG too.';
+        cdBox.helpTip = 'Sets the PNG size above, fills any unused space with empty canvas, and multiplies the label font size, typed or auto. No leader lines are drawn: labels that do not fit are made smaller if their contrast allows it, or else hidden, smallest districts first. The selected label always shows at full size. This applies to the document and the SVG too.';
         cdRow.add('statictext', undefined, 'Small PNG, exactly ' + mycd_png_max_width + ' x ' + mycd_png_max_height + ' px, with labels ' + mycd_font_scale + ' times the size');
         var plainWide = pngWide.text, plainHigh = pngHigh.text, cdWas = false;   // the sizes to go back to
         var orow = pf.add('group');

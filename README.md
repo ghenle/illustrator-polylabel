@@ -20,7 +20,7 @@ Each run goes through these steps:
 6. **Find the label points.** Each shape's label point is found with the [method](#starting-point) chosen in the setup screen. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
 8. **Resolve overlaps.** The script tries several placement orders and keeps the best: no leader lines crossing a label if possible, then the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
-9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line. With **MyCD**, labels that don't fit are hidden instead.
+9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line. With **MyCD**, labels that don't fit are made smaller or hidden instead.
 10. **Save the files.** The SVG is built directly from the source shapes. The PNG is exported by Illustrator from the finished map. Both get a blank margin on every side.
 
 With **Automate** on, steps other than the setup screen repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch. At the end, the document is put back as it was.
@@ -96,7 +96,7 @@ When the batch ends, even if it stopped early, the script puts the document back
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
-Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn: [some labels are hidden](#labels-with-mycd) instead. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
+Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn: [some labels are made smaller or hidden](#labels-with-mycd) instead. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
 
 Every SVG and PNG has a blank margin around the outermost edge of the map: 5% of its longer side, the same width on all four sides. Labels stay out of the margin. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
@@ -250,11 +250,22 @@ Sideways moves are preferred: vertical distance counts double.
 
 ### Labels with MyCD
 
-MyCD replaces the rules above for moving labels. It draws no leader lines, and labels keep their full size.
+MyCD replaces the rules above for moving labels. It draws no leader lines, and tries smaller text before hiding a label.
 
-- **The selected label is always shown.** It goes inside its district if it fits. If the district is at least twice the label's size, the label stays on its starting point. Otherwise it goes right beside the district, or beside the dot that marks a district inside a range, in a blank area if one is near.
+- **The selected label is always shown, at full size.** It goes inside its district if it fits. If the district is at least twice the label's size, the label stays on its starting point. Otherwise it goes right beside the district, or beside the dot that marks a district inside a range, in a blank area if one is near.
 - **Other labels must sit on their own district.** A label is shown only where at least half of it is on its own district, clear of the other labels, the dot and the selected district. A range label can use a spot with 30% on the range if there is no better one.
 - **The smallest districts lose their labels first.** Labels are placed from the largest district to the smallest. A label left out gets a second chance: up to three neighbors may shift within their own districts to make room.
+- **Labels shrink before they are hidden.** If shifting isn't enough, that label and those neighbors may also be smaller: first halfway to their smallest size, then at it.
+
+The smallest size depends on how well the text color stands out from the district's fill, measured as a [W3C contrast ratio](https://www.w3.org/TR/WCAG22/#contrast-minimum) (WCAG 2):
+
+| Contrast ratio | WCAG level | Smallest text in the PNG |
+|---|---|---|
+| 7:1 or more | AAA | 7 px (`mycd_min_font_px_aaa`) |
+| 4.5:1 or more | AA | 8 px (`mycd_min_font_px_aa`) |
+| Less than 4.5:1 | Below AA for normal text | Never made smaller |
+
+WCAG sets contrast levels but no smallest font size, so the 7 px and 8 px limits are this script's own choice. With the default colors, black on `7ea9d6` is 8.5:1, so labels can go down to 7 px. The selected label's `77050b` is 4.7:1 on `7ea9d6` and 10.7:1 on `fbf9c4`. The run summary gives the lowest ratio for each kind of label.
 
 The run summary lists the hidden labels.
 
@@ -308,6 +319,7 @@ You can use the script without changing any of these. They are in the **Settings
 | `mycd_font_scale` | `2` | What MyCD multiplies the label font size by |
 | `mycd_min_on_district` | `0.5` | Least share of a label that must be on its own district for MyCD to show it |
 | `mycd_min_on_range` | `0.3` | The same for a range label that has no spot at that share |
+| `mycd_min_font_px_aaa`, `mycd_min_font_px_aa` | `7`, `8` | Smallest MyCD text, in pixels of the PNG, for colors that meet WCAG level AAA and AA |
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
 
 ## Tested maps
@@ -317,8 +329,8 @@ The placement rules were checked on every district and the whole state of three 
 | State | Districts | Ranges | Leader lines per map | Labels hidden with MyCD |
 |---|---|---|---|---|
 | Alabama | 7 | No | 0 | 0 |
-| California | 52 | Yes | 0 to 1 | 8 to 12 |
-| Texas | 38 | No | 0 to 2 | 10 to 13 |
+| California | 52 | Yes | 0 to 1 | 6 to 10 |
+| Texas | 38 | No | 0 to 2 | 7 to 10 |
 
 No labels overlapped, no leader line crossed a label, and no label entered the margin.
 
