@@ -260,19 +260,6 @@ function contrastRatio(a, b) {
 }
 
 /**
- * Finds a text color's lowest contrast ratio against the fills it may sit on.
- *
- * @param {string} text - the text color
- * @param {string[]} fills - the fill colors
- * @returns {number} the lowest ratio
- */
-function lowestContrast(text, fills) {
-    var low = Infinity;
-    for (var i = 0; i < fills.length; i++) low = Math.min(low, contrastRatio(text, fills[i]));
-    return low;
-}
-
-/**
  * Words a contrast ratio for the run summary, with the WCAG 2 level it meets for text of any size.
  *
  * @param {number} ratio - the contrast ratio
@@ -293,6 +280,108 @@ function contrastText(ratio) {
 function smallestScale(ratio, fullPx) {
     var px = ratio >= 7 ? mycd_min_font_px_aaa : ratio >= 4.5 ? mycd_min_font_px_aa : fullPx;
     return Math.min(1, Math.ceil(1000 * px / fullPx) / 1000);
+}
+
+/**
+ * Lists the colors behind a label: the fill of every district it touches, and the page color if
+ * part of it is off the map.
+ *
+ * @param {Box} box - the label's box
+ * @param {Object[]} shapes - the drawn districts: { rings, fill, minX, minY, maxX, maxY }
+ * @param {string} page - the page color
+ * @returns {string[]} the colors, each once
+ */
+function colorsBehind(box, shapes, page) {
+    var found = [], on = [], k, i;
+    /**
+     * Adds a color to the list if it isn't there yet.
+     *
+     * @param {string} color - the color
+     */
+    function add(color) {
+        for (var n = 0; n < found.length; n++) if (found[n] === color) return;
+        found.push(color);
+    }
+    for (k = 0; k < shapes.length; k++) {
+        var s = shapes[k];
+        if (box.x + box.hw < s.minX || box.x - box.hw > s.maxX || box.y + box.hh < s.minY || box.y - box.hh > s.maxY) continue;
+        var crossed = rectTouchesRings(box.x, box.y, box.hw, box.hh, s.rings);
+        if (!crossed && !insideRings(box.x, box.y, s.rings)) continue;
+        add(s.fill);
+        on.push(s);
+        if (!crossed) return found;   // wholly inside this district
+    }
+    // Part of the label may be off the map: look at its corners, the middles of its sides and
+    // its center.
+    for (var a = -1; a <= 1; a++) for (var b = -1; b <= 1; b++) {
+        for (i = 0; i < on.length; i++) if (insideRings(box.x + a * box.hw, box.y + b * box.hh, on[i].rings)) break;
+        if (i === on.length) { add(page); return found; }
+    }
+    return found;
+}
+
+/**
+ * Checks every label's text color against the colors behind it, as WCAG 2.2 success criterion
+ * 1.4.3 (level AA) describes. Every label has to reach the 4.5:1 needed by normal text, even if
+ * it is large enough for the 3:1 rule, because a map may be shown smaller than it was saved.
+ *
+ * @param {Object[]} labels - the labels as drawn: { name, color, box }
+ * @param {Object[]} shapes - the drawn districts: { rings, fill }
+ * @param {string} page - the page color behind the map
+ * @returns {ContrastCheck} the results
+ */
+function checkContrast(labels, shapes, page) {
+    var r = { total: labels.length, failed: 0, lowest: null, groups: [] }, k, i, j;
+    for (k = 0; k < shapes.length; k++) {
+        var s = shapes[k];
+        s.minX = s.minY = Infinity; s.maxX = s.maxY = -Infinity;
+        for (i = 0; i < s.rings.length; i++) for (j = 0; j < s.rings[i].length; j++) {
+            var v = s.rings[i][j];
+            s.minX = Math.min(s.minX, v[0]); s.maxX = Math.max(s.maxX, v[0]);
+            s.minY = Math.min(s.minY, v[1]); s.maxY = Math.max(s.maxY, v[1]);
+        }
+    }
+    for (k = 0; k < labels.length; k++) {
+        // The color behind the label that it stands out from least.
+        var colors = colorsBehind(labels[k].box, shapes, page), low = Infinity, on = page;
+        for (i = 0; i < colors.length; i++) {
+            var ratio = contrastRatio(labels[k].color, colors[i]);
+            if (ratio < low) { low = ratio; on = colors[i]; }
+        }
+        for (i = 0; i < r.groups.length; i++) if (r.groups[i].color === labels[k].color && r.groups[i].on === on) break;
+        if (i === r.groups.length) r.groups.push({ ratio: low, color: labels[k].color, on: on, names: [] });
+        r.groups[i].names.push(labels[k].name);
+        if (low < 4.5) r.failed++;
+        if (r.lowest === null || low < r.lowest) r.lowest = low;
+    }
+    r.groups.sort(function (a, b) { return a.ratio - b.ratio; });
+    for (i = 0; i < r.groups.length; i++)
+        r.groups[i].names.sort(function (a, b) { return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0); });
+    return r;
+}
+
+/**
+ * Words a contrast check's result, naming any labels that fail.
+ *
+ * @param {ContrastCheck} check - the results
+ * @returns {string} such as "W3C contrast check: all 34 labels pass level AA. Lowest ratio 4.7:1 (AA)."
+ */
+function contrastSummary(check) {
+    if (!check.total) return 'W3C contrast check: no labels to check.';
+    var s = 'W3C contrast check: ' + (check.failed ? check.failed + ' of ' + check.total + ' label(s) FAIL level AA, which needs 4.5:1.' :
+        'all ' + check.total + ' labels pass level AA.') + ' Lowest ratio ' + contrastText(check.lowest) + '.';
+    for (var i = 0; i < check.groups.length; i++) if (check.groups[i].ratio < 4.5) s += '\n  Fails: ' + contrastGroupText(check.groups[i]);
+    return s;
+}
+
+/**
+ * Words one group of a contrast check: labels with the same text color and background.
+ *
+ * @param {Object} g - the group: { ratio, color, on, names }
+ * @returns {string} such as "8.5:1 (AAA), black on 7ea9d6: 1, 2, 3"
+ */
+function contrastGroupText(g) {
+    return contrastText(g.ratio) + ', ' + g.color + ' on ' + g.on + ': ' + g.names.join('; ');
 }
 
 /**
@@ -1608,12 +1697,23 @@ function shapeTriangles(rings) {
  */
 
 /**
- * What an automated run reports to the driver.
+ * The result of a W3C contrast check (see checkContrast).
  *
+ * @typedef {Object} ContrastCheck
+ * @property {number} total - labels checked
+ * @property {number} failed - labels below 4.5:1
+ * @property {number|null} lowest - the lowest ratio, or null with no labels
+ * @property {Object[]} groups - labels with the same text color and background, lowest ratio
+ *   first: { ratio, color, on, names }
+ */
+
+/**
+ * What an automated run reports to the driver. *
  * @typedef {Object} RunResult
  * @property {string[]} problems - anything that went wrong
  * @property {string} summary - the full summary
  * @property {string} line - a one-line summary
+ * @property {ContrastCheck} [contrast] - the map's W3C contrast check
  */
 
 /**
@@ -4526,16 +4626,14 @@ function buildClassedSvg(o) {
     // no clear spot on their path move to the nearest clear area with a leader
     // line in the label's own text color. ----
     var shiftedIn = 0, shiftedOut = 0, unresolved = 0, crossing = 0, selMoved = '', exportLeaders = [], shrunk = 0, unwrapped = 0;
-    var hiddenNames = [], defScale = 1, fullPx = 0, defRatio = 0, selRatio = 0, sizesUsed = [], smallest = 1;
+    var hiddenNames = [], defScale = 1, fullPx = 0, sizesUsed = [], smallest = 1;
     if ((shift_overlapping_labels && labelRecs.length > 1) || marker || opts.hideLabels) {
         // MyCD: how small a label may be, from the contrast of its text with the fill it sits on.
         // The PNG's scale turns points into pixels. The selected label stays at full size.
         if (opts.hideLabels) {
             var fr = exportFrame(sb, [], export_margin, opts.canvas);
-            var fullPx = opts.fontSize / scale * opts.canvas.width / (fr.maxX - fr.minX);
-            defRatio = lowestContrast(default_label_fill, [default_path_fill]);
-            selRatio = lowestContrast(selected_label_fill, [selected_path_fill, default_path_fill]);
-            defScale = smallestScale(defRatio, fullPx);
+            fullPx = opts.fontSize / scale * opts.canvas.width / (fr.maxX - fr.minX);
+            defScale = smallestScale(contrastRatio(default_label_fill, default_path_fill), fullPx);
         }
         var items = [];
         for (var lr = 0; lr < labelRecs.length; lr++) {
@@ -4645,6 +4743,18 @@ function buildClassedSvg(o) {
     for (db = 0; db < exportDots.length; db++) {
         drawnBoxes.push({ x: exportDots[db].x, y: exportDots[db].y, hw: exportDots[db].r / scale, hh: exportDots[db].r / scale });
     }
+
+    // W3C contrast: check every label shown, where it ended up, against the fills behind it.
+    // Off the map the page is taken to be white.
+    var toCheck = [], behind = [];
+    for (var cl = 0; cl < labelRecs.length; cl++) {
+        toCheck.push({ name: labelRecs[cl].exp.lines.join(' '), color: labelRecs[cl].fixed ? selected_label_fill : default_label_fill,
+            box: boxFromAI(labelRecs[cl].tf.geometricBounds) });
+    }
+    for (cl = 0; cl < exportPaths.length; cl++)
+        behind.push({ rings: exportPaths[cl].rings, fill: / selected /.test(exportPaths[cl].classes + ' ') ? selected_path_fill : default_path_fill });
+    var contrast = checkContrast(toCheck, behind, 'white');
+    markTime('contrast check');
 
     // Save the classed SVG in the output folder, or next to the source: <GEOID>.svg
     var exportNote = '';
@@ -4777,7 +4887,7 @@ function buildClassedSvg(o) {
         (unwrapped ? '\n' + unwrapped + ' wrapped label(s) put back on fewer lines, which left more space between labels.' : '') +
         (shrunk ? '\n' + shrunk + (opts.hideLabels ? ' label(s) set smaller to show more of them, the smallest at ' + Math.round(fullPx * smallest * 10) / 10 + ' px in the PNG instead of ' + Math.round(fullPx * 10) / 10 + ' px.' :
             ' label(s) set up to ' + Math.round(label_shrink_max * 100) + '% smaller to separate them or fit their path.') : '') +
-        (opts.hideLabels ? '\nW3C contrast ratio: ' + contrastText(selRatio) + ' for the selected label, ' + contrastText(defRatio) + ' for the others.' : '') +
+        '\n' + contrastSummary(contrast) + (opts.style ? '' : ' The districts weren\'t colored by this script, so this assumes the fill colors in its settings.') +
         (crossing ? '\n' + crossing + ' leader line(s) had no route clear of other labels and cross one.' : '') +
         (unresolved ? '\n' + unresolved + ' label(s) could not find any clear spot and were left on their center.' : '') +
         (boldMissing ? '\nNo bold font found, so label 1 is in the regular font.' : '') +
@@ -4793,11 +4903,12 @@ function buildClassedSvg(o) {
     if (auto) {
         var problems = [];
         if (placed < shapes.length) problems.push((shapes.length - placed) + ' not labeled');
+        if (contrast.failed) problems.push(contrast.failed + ' label(s) failing W3C contrast');
         if (unresolved) problems.push(unresolved + ' with no clear spot');
         if (crossing) problems.push(crossing + ' leader(s) crossing a label');
         if (opts.exportSvg && exportNote.indexOf('Saved the classed SVG') < 0) problems.push('SVG not saved');
         if (opts.exportPng && exportNote.indexOf('Saved the PNG') < 0) problems.push('PNG not saved');
-        return { problems: problems, summary: summary,
+        return { problems: problems, summary: summary, contrast: contrast,
                  line: placed + '/' + shapes.length + ' labeled' + (shiftedOut ? ', ' + shiftedOut + ' with a leader' : '') + (hiddenNames.length ? ', ' + hiddenNames.length + ' hidden' : '') +
                        (problems.length ? '; ' + problems.join(', ') : '') };
     }
@@ -6022,7 +6133,7 @@ function buildClassedSvg(o) {
     var first = polylabelRun(null);
     if (!first || !first.automate) return;
     var o = first.automate, list = o.choices, t0 = new Date().getTime();
-    var lines = [], log = [], bad = 0, done = 0, stopped = '';
+    var lines = [], log = [], bad = 0, done = 0, stopped = '', checked = 0, failing = 0, lowest = Infinity;
     var cache = { shapes: null };   // the parsed SVG, shared by every run of this batch
     var srcBase = new File(o.svgPath).name.replace(/\.svg$/i, '');
 
@@ -6054,7 +6165,19 @@ function buildClassedSvg(o) {
         if (!r) r = { problems: ['the run stopped early'], line: '', summary: '' };
         if (r.problems.length) bad++;
         lines.push(id + ': ' + (r.line || r.problems.join(', ')));
-        log.push('==== ' + id + ' ====\n' + (r.summary || r.problems.join('\n')) + '\n');
+        var detail = '';
+        if (r.contrast) {
+            checked += r.contrast.total;
+            failing += r.contrast.failed;
+            if (r.contrast.total) lowest = Math.min(lowest, r.contrast.lowest);
+            // Every label's ratio, grouped by text color and the color behind it.
+            for (var g = 0; g < r.contrast.groups.length; g++) {
+                var q = r.contrast.groups[g];
+                detail += '\n  ' + (q.ratio < 4.5 ? 'FAIL ' : 'pass ') + ratioText(q.ratio) + ', ' + q.color + ' on ' + q.on + ': ' + q.names.join('; ');
+            }
+            detail = '\nW3C contrast by label:' + detail;
+        }
+        log.push('==== ' + id + ' ====\n' + (r.summary || r.problems.join('\n')) + detail + '\n');
     }
     bar.value = list.length;
     w.close();
@@ -6065,12 +6188,14 @@ function buildClassedSvg(o) {
     var runtime = 'Total runtime: ' + (whole >= 60 ? Math.floor(whole / 60) + ' min ' + (whole % 60) + ' s (' + secs + ' s)' : secs + ' s') +
         ' for ' + done + ' of ' + list.length + ' entries' +
         (done ? ', average ' + Math.round(secs / done * 10) / 10 + ' s each' : '');
+    var contrastLine = !checked ? '' : 'W3C contrast check: ' + (failing ? failing + ' of ' + checked + ' labels FAIL level AA' : 'all ' + checked + ' labels pass level AA') +
+        ' (4.5:1 or more); lowest ratio ' + ratioText(lowest) + '\n';
     var logNote = '';
     try {
         var lf = new File(o.outputFolder + '/' + srcBase + '_polylabel-log.txt');
         lf.encoding = 'UTF-8';
         if (lf.open('w')) {
-            lf.write('Polylabel Automate: ' + o.svgPath + '\n' + new Date().toString() + '\n' + runtime + '\n\n' +
+            lf.write('Polylabel Automate: ' + o.svgPath + '\n' + new Date().toString() + '\n' + runtime + '\n' + contrastLine + '\n' +
                 lines.join('\n') + (stopped ? '\n\nStopped: ' + stopped : '') + '\n\n' + log.join('\n'));
             lf.close();
             logNote = '\nFull summaries: ' + lf.fsName;
@@ -6094,6 +6219,15 @@ function buildClassedSvg(o) {
         logNote +
         '\n\n' + ending);
 
+    /**
+     * Words a contrast ratio for the log, rounded down so it never reads as better than it is.
+     *
+     * @param {number} ratio - the ratio
+     * @returns {string} such as "8.5:1 (AAA)"
+     */
+    function ratioText(ratio) {
+        return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : ratio >= 4.5 ? 'AA' : 'below AA') + ')';
+    }
     /**
      * Puts the document back as it was before the batch. If it matched its file when the script
      * started, the file is closed without saving and opened again. Otherwise it had changes

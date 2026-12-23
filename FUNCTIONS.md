@@ -393,6 +393,15 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `restoreOnly` (boolean, optional): set by the driver after a batch: put the original art back, remove everything the script added, and stop
 - `cache` (Object, optional): set by the driver: { shapes }, the parsed SVG shared by a batch
 
+### Type: `ContrastCheck`
+
+The result of a W3C contrast check (see `checkContrast`).
+
+- `total` (number): labels checked
+- `failed` (number): labels below 4.5:1
+- `lowest` (number or null): the lowest ratio, or null with no labels
+- `groups` (Object[]): labels with the same text color and background, lowest ratio first: { ratio, color, on, names }
+
 ### Type: `RunResult`
 
 What an automated run reports to the driver.
@@ -400,6 +409,7 @@ What an automated run reports to the driver.
 - `problems` (string[]): anything that went wrong
 - `summary` (string): the full summary
 - `line` (string): a one-line summary
+- `contrast` (ContrastCheck, optional): the map's W3C contrast check
 
 ## Running the script
 
@@ -417,6 +427,13 @@ Does one complete labeling run: restores the original art, shows the setup scree
 An unnamed function that runs as soon as the script loads. Does one interactive run and, if Automate was ticked, one automated run per entry in the list, with a progress window, a log file and a final message. A batch ends with the document put back as it was and fitted in the window.
 
 - **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert)
+
+### `ratioText(ratio)`
+
+*Helper inside the driver.* Words a contrast ratio for the log, rounded down so it never reads as better than it is.
+
+- `ratio` (number): the ratio
+- **Returns** (string): such as "8.5:1 (AAA)"
 
 ### `revertDocument()`
 
@@ -458,14 +475,6 @@ Works out the WCAG 2 contrast ratio of two colors.
 - `b` (string): the other color
 - **Returns** (number): 1 (no contrast) to 21 (black on white)
 
-### `lowestContrast(text, fills)`
-
-Finds a text color's lowest contrast ratio against the fills it may sit on.
-
-- `text` (string): the text color
-- `fills` (string[]): the fill colors
-- **Returns** (number): the lowest ratio
-
 ### `contrastText(ratio)`
 
 Words a contrast ratio for the run summary, with the WCAG 2 level it meets for text of any size.
@@ -480,6 +489,44 @@ Works out how small a MyCD label may be, from its contrast ratio.
 - `ratio` (number): the label's lowest WCAG 2 contrast ratio
 - `fullPx` (number): its full font size in pixels of the PNG
 - **Returns** (number): the smallest size to use, as a share of full size: 1 = never smaller
+
+### `colorsBehind(box, shapes, page)`
+
+Lists the colors behind a label: the fill of every district it touches, and the page color if part of it is off the map.
+
+- `box` (Box): the label's box
+- `shapes` (Object[]): the drawn districts: { rings, fill, minX, minY, maxX, maxY }
+- `page` (string): the page color
+- **Returns** (string[]): the colors, each once
+
+### `add(color)`
+
+*Helper inside `colorsBehind`.* Adds a color to the list if it isn't there yet.
+
+- `color` (string): the color
+
+### `checkContrast(labels, shapes, page)`
+
+Checks every label's text color against the colors behind it, as WCAG 2.2 success criterion 1.4.3 (level AA) describes. Every label has to reach the 4.5:1 needed by normal text, even if it is large enough for the 3:1 rule, because a map may be shown smaller than it was saved.
+
+- `labels` (Object[]): the labels as drawn: { name, color, box }
+- `shapes` (Object[]): the drawn districts: { rings, fill }
+- `page` (string): the page color behind the map
+- **Returns** (ContrastCheck): the results
+
+### `contrastSummary(check)`
+
+Words a contrast check's result, naming any labels that fail.
+
+- `check` (ContrastCheck): the results
+- **Returns** (string): such as "W3C contrast check: all 34 labels pass level AA. Lowest ratio 4.7:1 (AA)."
+
+### `contrastGroupText(g)`
+
+Words one group of a contrast check: labels with the same text color and background.
+
+- `g` (Object): the group: { ratio, color, on, names }
+- **Returns** (string): such as "8.5:1 (AAA), black on 7ea9d6: 1, 2, 3"
 
 ### `autoStrokeWidths(mapWidthPt)`
 

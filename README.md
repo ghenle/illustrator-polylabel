@@ -85,7 +85,7 @@ Tick **Automate** and choose an **Output folder** to process every entry in the 
 |---|---|
 | `06.svg`, `06.png` | The whole state (named by `STATEFP`) |
 | `0611.svg`, `0611.png` | One district (named by `GEOID`) |
-| `<source>_polylabel-log.txt` | Total runtime and a summary of every map |
+| `<source>_polylabel-log.txt` | Total runtime, the W3C contrast result, and a summary of every map |
 
 Existing files with the same names are replaced.
 
@@ -265,12 +265,22 @@ The smallest size depends on how well the text color stands out from the distric
 | 4.5:1 or more | AA | 8 px (`mycd_min_font_px_aa`) |
 | Less than 4.5:1 | Below AA for normal text | Never made smaller |
 
-WCAG sets contrast levels but no smallest font size, so the 7 px and 8 px limits are this script's own choice. With the default colors, black on `7ea9d6` is 8.5:1, so labels can go down to 7 px. The selected label's `77050b` is 4.7:1 on `7ea9d6` and 10.7:1 on `fbf9c4`. The run summary gives the lowest ratio for each kind of label.
+WCAG sets contrast levels but no smallest font size, so the 7 px and 8 px limits are this script's own choice. With the default colors, black on `7ea9d6` is 8.5:1, so labels can go down to 7 px. The selected label's `77050b` is 4.7:1 on `7ea9d6` and 10.7:1 on `fbf9c4`.
 
 The run summary lists the hidden labels.
 
-### Leader lines
+### Contrast check
 
+Every run checks the text of every label shown, in every mode, against the colors behind it. The check uses the [W3C contrast ratio](https://www.w3.org/TR/WCAG22/#contrast-minimum) (WCAG 2.2, success criterion 1.4.3).
+
+- **When it runs:** after labels reach their final places. It uses the fill of every district the label touches, and white for any part off the map. If there is more than one color, the lowest ratio counts.
+- **What passes:** 4.5:1 or more, which is level AA for normal text. WCAG allows 3:1 for large text, but the script doesn't use that rule, because a map may be shown smaller than it was saved.
+- **Run summary:** says how many labels pass, gives the lowest ratio, and names any that fail. A failing label is still drawn.
+- **Automate log:** gives the result for the whole batch at the top, then every label's ratio under each map. A map with failing labels is listed as having problems.
+
+The check doesn't cover district borders, leader lines, or anything else in the document. A transparent PNG placed on a page that isn't white needs its own check for labels off the map. If **Color the districts** is off, the check assumes the fill colors in the settings.
+
+### Leader lines
 - A leader runs from the edge of the text, after a small gap, to the district's starting point. If another label covers that point, it runs to an uncovered part of the district.
 - It matches the label's text color and the border thickness of the district.
 - Spots that would make the leader too short to read as a line are skipped, unless no clean route exists.
