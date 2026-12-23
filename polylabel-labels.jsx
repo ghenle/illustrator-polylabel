@@ -1,11 +1,11 @@
 ﻿/**
  * @file polylabel-labels.jsx — Adobe Illustrator (ExtendScript, ES3)
  *
- * Labels each shape of a Census SVG at its geographic midpoint (the centre of its
+ * Labels each shape of a Census SVG at its geographic midpoint (the center of its
  * area) or, where that is outside the shape or too close to its edge, at its "pole
  * of inaccessibility" (the point inside the shape farthest from its edges). The
  * pole is found with a port of Mapbox's polylabel
- * (https://github.com/mapbox/polylabel, ISC licence). The setup screen also
+ * (https://github.com/mapbox/polylabel, ISC license). The setup screen also
  * offers points between the two (Hybrid and Weighted), the middle of the shape's
  * medial axis, its straight skeleton or its triangulation, or the pole or the
  * unaltered midpoint for every shape.
@@ -15,18 +15,18 @@
  * opens an SVG, so this script reads the SVG file itself, finds each path's label point
  * from the file's geometry, and maps it onto the art in the open document.
  *
- * Each shape gets one label, starting centred on its label point (same font size for
+ * Each shape gets one label, starting centered on its label point (same font size for
  * both kinds) and moved only to avoid overlaps:
  *   Label 1, only for the selected district (its GEOID attribute = selected_geoid):
  *            regex ([^\s]+)\s([^\s]+)$, zeros trimmed from group 2
  *            "Congressional District 07" -> "District 7"
  *            Best fit: if the one-line label leaves the shape, group 2 moves to a
- *            second line, centred under group 1 ("District" / "7").
+ *            second line, centered under group 1 ("District" / "7").
  *   Label 2, every other shape: regex \d+$, leading zeros trimmed
  *            "...District 07" -> "7"
  *            A path with no GEOID is a range of districts merged into one
  *            shape; it shows its whole value: "28-39, 41-47".
- * The map paths are also coloured: default and selected colours and stroke
+ * The map paths are also colored: default and selected colors and stroke
  * widths are set in the SETTINGS block below.
  *
  * SVG layouts:
@@ -101,12 +101,12 @@
  * A square being searched by polylabel.
  *
  * @typedef {Object} Cell
- * @property {number} x - centre x
- * @property {number} y - centre y
+ * @property {number} x - center x
+ * @property {number} y - center y
  * @property {number} h - half its size
- * @property {number} d - signed distance from its centre to the shape's edge
+ * @property {number} d - signed distance from its center to the shape's edge
  * @property {number} max - best distance any point in it could have
- * @property {number} [near] - index of the edge nearest its centre
+ * @property {number} [near] - index of the edge nearest its center
  */
 
 /**
@@ -158,11 +158,11 @@
  */
 
 /**
- * A box, by its centre and half sizes.
+ * A box, by its center and half sizes.
  *
  * @typedef {Object} Box
- * @property {number} x - centre x
- * @property {number} y - centre y
+ * @property {number} x - center x
+ * @property {number} y - center y
  * @property {number} hw - half its width
  * @property {number} hh - half its height
  */
@@ -209,10 +209,10 @@
  * Where a label goes.
  *
  * @typedef {Object} Placement
- * @property {number} x - centre x
- * @property {number} y - centre y
+ * @property {number} x - center x
+ * @property {number} y - center y
  * @property {string} where - 'pole' (on its label point), 'inside' (wholly inside its shape),
- *   'boundary' (only its centre inside), 'outside' or 'unresolved' (no clear spot)
+ *   'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot)
  * @property {Segment|null} leader - its leader line
  * @property {number} [scale] - size to use, 1 = full size
  * @property {number} [alt] - index of the wrapping to use
@@ -252,28 +252,28 @@
  * How a map path is drawn.
  *
  * @typedef {Object} PathStyle
- * @property {RGBColor} fill - fill colour
- * @property {RGBColor} stroke - border colour
+ * @property {RGBColor} fill - fill color
+ * @property {RGBColor} stroke - border color
  * @property {number} width - border width in points
  */
 
 /**
- * Values for the exported SVG's style block. Colours are CSS colours; sizes are in points.
+ * Values for the exported SVG's style block. Colors are CSS colors; sizes are in points.
  *
  * @typedef {Object} CssSettings
  * @property {string} defFill - default fill
- * @property {string} defStroke - default border colour
+ * @property {string} defStroke - default border color
  * @property {number} defWidth - default border width
  * @property {string} selFill - selected fill
- * @property {string} selStroke - selected border colour
+ * @property {string} selStroke - selected border color
  * @property {number} selWidth - selected border width
- * @property {string} defLabel - label 2 colour
- * @property {string} selLabel - label 1 colour
+ * @property {string} defLabel - label 2 color
+ * @property {string} selLabel - label 1 color
  * @property {number} fontSize - full label size
  * @property {boolean} bold - true for a bold label 1
  * @property {string} fontFamily - CSS font list
  * @property {number} shrink - most a label may shrink
- * @property {string|null} leaderColor - colour for every leader, or null to match the labels
+ * @property {string|null} leaderColor - color for every leader, or null to match the labels
  * @property {number|null} leaderWidth - width for every leader, or null to match the borders
  */
 
@@ -307,7 +307,7 @@
  * @property {string} pointMethod - how label points are found: the id of an entry in
  *   LABEL_POINT_METHODS
  * @property {number} pointWeight - Weighted: how far from the midpoint to the pole, 0 to 100
- * @property {boolean} style - colour the map paths
+ * @property {boolean} style - color the map paths
  * @property {RegExp} re1 - label 1 regex
  * @property {RegExp} re2 - label 2 regex
  * @property {boolean} trimZeros1 - trim zeros in label 1
@@ -334,11 +334,11 @@
  */
 
 /**
- * Does one complete labelling run: restores the original art, shows the setup screen (unless
- * given a preset), reads the SVG, colours the map, places the labels, saves the files and
+ * Does one complete labeling run: restores the original art, shows the setup screen (unless
+ * given a preset), reads the SVG, colors the map, places the labels, saves the files and
  * reports a summary. The settings and every function except the driver live inside it.
  *
- * One labelling run. preset = null: interactive (dialog, alerts, Save dialog).
+ * One labeling run. preset = null: interactive (dialog, alerts, Save dialog).
  * It returns { automate: opts } when the dialog's Automate box is ticked; the
  * driver at the end of the file then calls it once per list entry with those
  * options (automated: no dialog, no alerts, no Save dialog) and gets back a result.
@@ -356,23 +356,23 @@ function polylabelRun(preset) {
 // when it starts covers the usual choices. The settings marked (setup screen) are only
 // that screen's starting values. The rest can be changed only here.
 //
-//   Colours   a hex value such as '7ea9d6', or 'black' or 'white'
+//   Colors   a hex value such as '7ea9d6', or 'black' or 'white'
 //   Sizes     a number in points, or 'auto' to fit the size of the map
 //   On/off    true or false
 //
 // "Label 1" is the selected district's label, such as "District 23".
 // "Label 2" is every other district's label, such as "23".
 
-// ---- Colours and borders ----
+// ---- Colors and borders ----
 // Every district except the selected one.
-var default_label_fill = 'black';          // text colour of label 2
-var default_path_fill = '7ea9d6';          // district colour
-var default_path_stroke_color = 'white';   // border colour
+var default_label_fill = 'black';          // text color of label 2
+var default_path_fill = '7ea9d6';          // district color
+var default_path_stroke_color = 'white';   // border color
 var default_path_stroke_width = 'auto';    // border width
 // The selected district.
-var selected_label_fill = '7c3645';        // text colour of label 1
-var selected_path_fill = 'fbf9c4';         // district colour
-var selected_path_stroke_color = 'white';  // border colour
+var selected_label_fill = '7c3645';        // text color of label 1
+var selected_path_fill = 'fbf9c4';         // district color
+var selected_path_stroke_color = 'white';  // border color
 var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
 
 // ---- Which district is selected ----
@@ -394,20 +394,20 @@ var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the
 
 // ---- Where labels go ----
 // (setup screen) Where each label starts:
-//   'selective'  the geographic midpoint (the centre of the district's area), or the pole
+//   'selective'  the geographic midpoint (the center of the district's area), or the pole
 //                where the midpoint is outside the district or too close to its edge
 //   'hybrid'     the same, but instead of going all the way to the pole, the nearest point
 //                to the midpoint with enough room, on the line between the two
 //   'weighted'   part of the way along that line (see weighted_position), if every point of it
 //                has enough room; otherwise the same as 'selective'
 //   'medial'     medial axis: halfway along the district's spine, the longest line down its
-//                centre, or the nearest point of it with enough room
+//                center, or the nearest point of it with enough room
 //   'midpoint'   the geographic midpoint, unaltered. For testing point placement only, not for
 //                finished maps: it can be outside a curved district
 //   'pole'       pole of inaccessibility, the point farthest from the district's edges
 //   'skeleton'   straight skeleton: the last place left when every side of the district moves
-//                inwards at the same speed; the pole where that is too close to its edge
-//   'triangles'  constrained Delaunay triangulation: the centre of the largest triangle with
+//                inward at the same speed; the pole where that is too close to its edge
+//   'triangles'  constrained Delaunay triangulation: the center of the largest triangle with
 //                enough room, when the district is divided into triangles between its corners
 var label_point_method = 'selective';
 // (setup screen) Weighted only: how far along the line, in percent. 0 = at the midpoint,
@@ -417,7 +417,7 @@ var weighted_position = 50;
 // the pole's distance to the nearest edge. 0.5 = at least half. Higher values replace a method's
 // first choice more often; 0 replaces it only when it is outside the district.
 var selective_min_clearance = 0.5;
-var prefer_largest_polygon = true;         // a district in several pieces is labelled on its largest piece
+var prefer_largest_polygon = true;         // a district in several pieces is labeled on its largest piece
 // A label that would overlap another moves to the nearest clear spot, on its own district
 // if possible. A label that leaves its district gets a leader line back to it.
 var shift_overlapping_labels = true;       // false = leave every label where it starts, even if labels overlap
@@ -426,13 +426,13 @@ var label_gap = 0.15;                      // least space between labels, as a s
 var label_shrink_max = 0.07;               // most a label may shrink to fit (0.07 = 7%); 0 = never
 
 // ---- Leader lines ----
-var leader_line_color = 'auto';            // 'auto' = the colour of the label's text
+var leader_line_color = 'auto';            // 'auto' = the color of the label's text
 var leader_line_width = 'auto';            // 'auto' = the width of the district's border
 var leader_text_gap = 0.1;                 // gap between the line and the text, as a share of the font size
 var leader_min_length = 0.5;               // shortest line allowed, as a share of the font size
 
 // ---- Ranges ----
-// Some SVGs merge several districts into one shape, a range, labelled "28-39, 41-47". Such
+// Some SVGs merge several districts into one shape, a range, labeled "28-39, 41-47". Such
 // an SVG has two groups of paths: the map, whose id ends with range_group_suffix, and a
 // hidden group that holds every district. An SVG with one group has no ranges.
 var range_group_suffix = 'with_range';
@@ -446,7 +446,7 @@ var callout_prefer_blank = true;           // put that label in a blank area, of
 // ---- Files to save ----
 // Files are named after the selected district (0623.svg, 0623.png), or after the state
 // (06.svg, 06.png) when the whole state is chosen.
-var export_classed_svg = true;             // (setup screen) save an SVG whose colours and text sizes can be edited in its <style> block
+var export_classed_svg = true;             // (setup screen) save an SVG whose colors and text sizes can be edited in its <style> block
 var export_png = true;                     // (setup screen) save a PNG image
 var png_scale = 'auto';                    // (setup screen) PNG size in percent, 10 to about 776; 'auto' = png_width_px wide
 var png_width_px = 2400;                   // width of the PNG in pixels when png_scale is 'auto'
@@ -460,13 +460,13 @@ var automate = false;                      // (setup screen) make and save a map
 // methods; the setup screen marks them.
 var LABEL_POINT_METHODS = [
     { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
-    { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint with enough room, on a line to the pole of inaccessibility.' },
-    { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the midpoint to the pole of inaccessibility, if the whole line has room.' },
-    { id: 'midpoint', text: 'Geographic midpoint', hint: 'For testing only, not finished maps: the unaltered centre of the area, which can be outside the district.' },
-    { id: 'pole', text: 'Pole of inaccessibility', hint: 'The point farthest from the district\'s edges, where a label has the most room.' },
-    { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its centre. Follows curved shapes.' },
-    { id: 'skeleton', text: 'Straight skeleton', hint: 'The last place left when every side of the district moves inwards at the same speed.' },
-    { id: 'triangles', text: 'Constrained Delaunay triangulation', hint: 'The centre of the largest triangle when the district is divided into triangles between its corners.' }
+    { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint that isn\'t near an edge, on a line to the pole of inaccessibility.' },
+    { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the midpoint to the pole of inaccessibility, if the whole line stays clear of the edges.' },
+    { id: 'midpoint', text: 'Geographic midpoint', hint: 'For testing only, not finished maps: the unaltered center of the area, which can be outside the district.' },
+    { id: 'pole', text: 'Pole of inaccessibility', hint: 'The point farthest from the district\'s edges, so the label is as clear of them as it can be.' },
+    { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its center. Follows curved shapes.' },
+    { id: 'skeleton', text: 'Straight skeleton', hint: 'The last place left when every side of the district moves inward at the same speed.' },
+    { id: 'triangles', text: 'Constrained Delaunay triangulation', hint: 'The center of the largest triangle when the district is divided into triangles between its corners.' }
 ];
 
 /**
@@ -532,13 +532,13 @@ function polylabel(rings, precision) {
     /**
      * Measures a cell and queues it, or drops it early when it cannot contain a better point.
      *
-     * Queue a cell, unless an edge is so close to its centre that the cell can
+     * Queue a cell, unless an edge is so close to its center that the cell can
      * neither beat the best point nor contain a better one: then stop measuring
      * at that edge. `near` is the parent cell's nearest edge, tried first because
      * it is usually the one that rules the cell out.
      *
-     * @param {number} cx - cell centre x
-     * @param {number} cy - cell centre y
+     * @param {number} cx - cell center x
+     * @param {number} cy - cell center y
      * @param {number} ch - half the cell's size
      * @param {number} near - index in segs of the parent cell's nearest edge
      */
@@ -579,8 +579,8 @@ function polylabel(rings, precision) {
  * Makes a search cell with its signed distance and the best distance any point in it could
  * have.
  *
- * @param {number} x - centre x
- * @param {number} y - centre y
+ * @param {number} x - center x
+ * @param {number} y - center y
  * @param {number} h - half the cell's size (0 for a single point)
  * @param {Rings} rings - the shape's outlines
  * @returns {Cell} the cell
@@ -1227,17 +1227,17 @@ function splitShapes(shapes, rangeSuffix) {
 
 // ---- classed SVG export ----
 // Styling lives in one <style> block; elements only carry classes and data-*
-// attributes, so colours, borders and fonts can be edited after the fact:
+// attributes, so colors, borders and fonts can be edited after the fact:
 //   .district            every district path         (default fill / stroke)
 //   .district.range      a range of merged districts (cut around a copied district)
 //   .district.selected   the selected district
-//   .label               every label                 (font, size, centring)
+//   .label               every label                 (font, size, centering)
 //   .label-1             the selected district's label ("District 23")
 //   .label-2             every other label ("7", "28-39, 41-47")
 //   .label-2.range-label a range's label (may be wrapped onto several lines)
 //   .pole                optional pole markers
 //   .leader              line from a shifted label to its path
-//   .leader-1 / .leader-2 its colour: label 1's or label 2's text colour
+//   .leader-1 / .leader-2 its color: label 1's or label 2's text color
 //   .marker              dot marking a selected district that sits inside a range
 //   .geoid-0646 / .range-28-39-41-47
 //                        parent / child: a path, its label(s) and its leader line
@@ -1254,11 +1254,11 @@ function escapeXml(s) {
 }
 
 /**
- * Converts a colour setting to CSS form.
+ * Converts a color setting to CSS form.
  *
- * @param {string} setting - a colour (see parseColor)
+ * @param {string} setting - a color (see parseColor)
  * @returns {string} such as "#7ea9d6"
- * @throws {Error} if the setting isn't a colour
+ * @throws {Error} if the setting isn't a color
  */
 function hexColor(setting) {
     var c = parseColor(setting), out = '#';
@@ -1275,7 +1275,7 @@ function hexColor(setting) {
 function fmt(v) { return String(Math.round(v * 100) / 100); }
 
 /**
- * Builds the exported SVG's style block from the colours, widths and font settings.
+ * Builds the exported SVG's style block from the colors, widths and font settings.
  *
  * @param {CssSettings} css - the values to use
  * @returns {string} the CSS rules
@@ -1338,7 +1338,7 @@ function buildClassedSvg(o) {
     }
     out.push('<?xml version="1.0" encoding="UTF-8"?>');
     // No fixed width/height: the viewBox sets the drawing's coordinates (points)
-    // and the SVG scales to its container, centred, without distortion.
+    // and the SVG scales to its container, centered, without distortion.
     out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + fmt(w) + ' ' + fmt(h) + '" preserveAspectRatio="xMidYMid meet">');
     if (o.title) out.push('  <title>' + escapeXml(o.title) + '</title>');
     out.push('  <style>\n    ' + buildCss(o.css) + '\n  </style>');
@@ -1364,7 +1364,7 @@ function buildClassedSvg(o) {
     }
     if (o.markers && o.markers.length) {
         // Dot marking a selected district that sits inside a range (its path isn't
-        // drawn); its leader runs from the dot's centre to the label.
+        // drawn); its leader runs from the dot's center to the label.
         out.push('  <g id="markers">');
         for (i = 0; i < o.markers.length; i++) {
             var mk = o.markers[i];
@@ -1378,7 +1378,7 @@ function buildClassedSvg(o) {
         if (l.lines.length === 1) {
             out.push('    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">' + escapeXml(l.lines[0]) + '</text>');
         } else {
-            // Lines centred on the pole, 1.2em apart.
+            // Lines centered on the pole, 1.2em apart.
             var t = '    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">';
             for (j = 0; j < l.lines.length; j++) {
                 var dy = j === 0 ? -(l.lines.length - 1) * 0.6 : 1.2;
@@ -1465,11 +1465,11 @@ function label1From(value, re, trim) {
 /**
  * Tests whether a box lies wholly inside a shape.
  *
- * True when the axis-aligned rectangle centred on (cx, cy) lies wholly inside the
- * shape: its centre is inside and no edge of the shape crosses or enters it.
+ * True when the axis-aligned rectangle centered on (cx, cy) lies wholly inside the
+ * shape: its center is inside and no edge of the shape crosses or enters it.
  *
- * @param {number} cx - box centre x
- * @param {number} cy - box centre y
+ * @param {number} cx - box center x
+ * @param {number} cy - box center y
  * @param {number} halfW - half the box's width
  * @param {number} halfH - half its height
  * @param {Rings} rings - the shape's outlines
@@ -1731,10 +1731,10 @@ function splitPolygons(rings) {
 }
 
 /**
- * Finds a shape's geographic midpoint: the centre of its area on the map, its balance point.
+ * Finds a shape's geographic midpoint: the center of its area on the map, its balance point.
  * Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
  *
- * The SVG has map coordinates, not latitude and longitude, so this is the centre of the shape
+ * The SVG has map coordinates, not latitude and longitude, so this is the center of the shape
  * as drawn. In a curved or C-shaped district it can lie outside the shape: distance is then
  * negative.
  *
@@ -1776,7 +1776,7 @@ function shapeMidpoint(rings) {
  * @param {Rings} rings - the shape's outlines
  * @returns {Rings} the outlines to use
  */
-function labelledRings(rings) {
+function labeledRings(rings) {
     if (prefer_largest_polygon) {
         var polys = splitPolygons(rings);
         if (polys.length > 1) return polys[0].rings;
@@ -1787,7 +1787,7 @@ function labelledRings(rings) {
 /**
  * Finds a point part of the way along the straight line from a shape's midpoint to its pole of
  * inaccessibility, as long as every point of the line is inside the shape and far enough from
- * its edges (see pointTowardsPole for what far enough means).
+ * its edges (see pointTowardPole for what far enough means).
  *
  * A point with room to spare can't have an unsuitable point nearer than that spare room, so
  * each step along the line can safely be that long.
@@ -1799,7 +1799,7 @@ function labelledRings(rings) {
  * @returns {Pole|null} the point, or null if any part of the line is unsuitable
  */
 function pointAlongLine(mid, pole, rings, weight) {
-    rings = labelledRings(rings);
+    rings = labeledRings(rings);
     var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
     var need = selective_min_clearance * pole.distance, least = length / 1000;
     var at = 0, distance = mid.distance;
@@ -1828,8 +1828,8 @@ function pointAlongLine(mid, pole, rings, weight) {
  * @param {Rings} rings - the shape's outlines
  * @returns {Pole} the point
  */
-function pointTowardsPole(mid, pole, rings) {
-    rings = labelledRings(rings);
+function pointTowardPole(mid, pole, rings) {
+    rings = labeledRings(rings);
     var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
     var need = selective_min_clearance * pole.distance, least = length / 1000;
     var at = 0, distance = mid.distance;
@@ -1844,14 +1844,14 @@ function pointTowardsPole(mid, pole, rings) {
 }
 
 // ---- Medial axis ----
-// The medial axis of a shape is its skeleton: the centres of every circle that fits inside it
+// The medial axis of a shape is its skeleton: the centers of every circle that fits inside it
 // and touches its edge in two or more places. It is found here from points spaced evenly along
 // the outlines: the circles through each triangle of their Delaunay triangulation touch the
-// outline at three places with nothing inside them, so their centres lie on the axis.
+// outline at three places with nothing inside them, so their centers lie on the axis.
 var MEDIAL_SAMPLES = 600;   // points per shape: more is more exact, but slower
 
 /**
- * Places points evenly along a polygon's outlines, each linked to its neighbours. Outlines are
+ * Places points evenly along a polygon's outlines, each linked to its neighbors. Outlines are
  * followed in the direction that keeps the inside of the polygon on the same side.
  *
  * @param {Rings} rings - the polygon: its outline, then its holes
@@ -1894,7 +1894,7 @@ function outlineSamples(rings, count) {
  *
  * @param {Object[]} pts - the points, each with x and y
  * @returns {Object[]} the triangles as { v, x, y, r2 }: the indexes of the three points, and the
- *   circle through them (its centre and squared radius)
+ *   circle through them (its center and squared radius)
  */
 function delaunayTriangles(pts) {
     var n = pts.length, order = [], i, j, k;
@@ -1964,7 +1964,7 @@ function medialSpine(rings) {
     var pts = outlineSamples(polys[0].rings, MEDIAL_SAMPLES), tris = delaunayTriangles(pts), nodes = [], sides = {}, i, j;
     for (i = 0; i < tris.length; i++) {
         var t = tris[i], v = pts[t.v[0]], u = pts[v.prev], w = pts[v.next];
-        // Is the centre inside the shape? The outline's nearest point to it is v, so it is
+        // Is the center inside the shape? The outline's nearest point to it is v, so it is
         // enough to see which side of the outline it is on there.
         var left1 = (v.x - u.x) * (t.y - u.y) - (v.y - u.y) * (t.x - u.x) > 0;
         var left2 = (w.x - v.x) * (t.y - v.y) - (w.y - v.y) * (t.x - v.x) > 0;
@@ -1972,7 +1972,7 @@ function medialSpine(rings) {
         if (corner ? !(left1 && left2) : !(left1 || left2)) continue;
         var id = nodes.length;
         nodes.push({ x: t.x, y: t.y, r2: t.r2, links: [] });
-        // Neighbouring triangles are joined, except across the outline itself.
+        // Neighboring triangles are joined, except across the outline itself.
         for (j = 0; j < 3; j++) {
             var a = t.v[j], b = t.v[(j + 1) % 3];
             if (pts[a].next === b || pts[b].next === a) continue;
@@ -2006,7 +2006,7 @@ function medialSpine(rings) {
         }
         return far;
     }
-    // From the roomiest point, the farthest point is one end; the farthest from that is the other.
+    // From the point farthest from the edges, the farthest point is one end; the farthest from that is the other.
     var start = 0;
     for (i = 1; i < nodes.length; i++) if (nodes[i].r2 > nodes[start].r2) start = i;
     var spine = [], end = measure(measure(start));
@@ -2026,7 +2026,7 @@ function medialSpine(rings) {
  * @returns {Pole} the point, with replaced = true if it isn't the halfway point
  */
 function medialPoint(rings, pole) {
-    var spine = medialSpine(rings), used = labelledRings(rings), need = selective_min_clearance * pole.distance, i;
+    var spine = medialSpine(rings), used = labeledRings(rings), need = selective_min_clearance * pole.distance, i;
     if (spine.length) {
         var half = spine[spine.length - 1].at / 2, x = spine[0].x, y = spine[0].y;
         for (i = 1; i < spine.length; i++) {
@@ -2094,7 +2094,7 @@ function simplifyRing(ring, tolerance) {
 
 /**
  * Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the
- * outline as every side moves inwards at the same speed; the peak is the last place left when
+ * outline as every side moves inward at the same speed; the peak is the last place left when
  * the outline has shrunk to nothing. It is like the highest point of a roof over the shape.
  *
  * The outline is simplified first. If the shape has several polygons, only the largest is used.
@@ -2252,7 +2252,7 @@ function skeletonPeak(rings) {
  * @returns {Pole} the point, with replaced = true if it is the pole instead
  */
 function skeletonPoint(rings, pole) {
-    var peak = skeletonPeak(rings), d = peak ? pointToPolygonDist(peak.x, peak.y, labelledRings(rings)) : -1;
+    var peak = skeletonPeak(rings), d = peak ? pointToPolygonDist(peak.x, peak.y, labeledRings(rings)) : -1;
     if (d > 0 && d >= selective_min_clearance * pole.distance) return { x: peak.x, y: peak.y, distance: d };
     pole.replaced = true;
     return pole;
@@ -2266,7 +2266,7 @@ function skeletonPoint(rings, pole) {
  * If the shape has several polygons, only the largest is used.
  *
  * @param {Rings} rings - the shape's outlines
- * @returns {Object[]} the triangles inside the shape as { x, y, area }: the centre and area of each
+ * @returns {Object[]} the triangles inside the shape as { x, y, area }: the center and area of each
  */
 function shapeTriangles(rings) {
     var poly = splitPolygons(rings)[0], pts = [], sides = [], i, k, out = [];
@@ -2382,7 +2382,7 @@ function shapeTriangles(rings) {
 }
 
 /**
- * Finds a shape's triangulation point: the centre of the largest triangle in its constrained
+ * Finds a shape's triangulation point: the center of the largest triangle in its constrained
  * Delaunay triangulation. If that is too close to the shape's edge (see
  * selective_min_clearance), the next largest with enough room is used, or failing that the
  * pole of inaccessibility.
@@ -2392,7 +2392,7 @@ function shapeTriangles(rings) {
  * @returns {Pole} the point, with replaced = true if it isn't in the largest triangle
  */
 function trianglePoint(rings, pole) {
-    var tris = shapeTriangles(rings), used = labelledRings(rings);
+    var tris = shapeTriangles(rings), used = labeledRings(rings);
     tris.sort(function (a, b) { return b.area - a.area; });
     for (var i = 0; i < tris.length; i++) {
         var d = pointToPolygonDist(tris[i].x, tris[i].y, used);
@@ -2411,7 +2411,7 @@ function trianglePoint(rings, pole) {
  * prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole
  * of inaccessibility where the midpoint is outside the shape or too close to its edge (see
  * selective_min_clearance). The hybrid method then uses the nearest suitable point to the
- * midpoint on the line between the two instead (see pointTowardsPole). The weighted method uses
+ * midpoint on the line between the two instead (see pointTowardPole). The weighted method uses
  * a point part of the way along that line, or the selective method's choice if any of the line
  * is unsuitable (see pointAlongLine). The medial method uses the middle of the shape's medial
  * axis (see medialPoint), the skeleton method the peak of its straight skeleton (see
@@ -2443,11 +2443,11 @@ function labelPole(rings, precision, method, weight) {
             if (method === 'weighted') mid.replaced = true;
             return mid;
         }
-        var point = mid && method === 'hybrid' ? pointTowardsPole(mid, pole, rings) : pole;
+        var point = mid && method === 'hybrid' ? pointTowardPole(mid, pole, rings) : pole;
         point.replaced = true;
         return point;
     }
-    return polylabel(labelledRings(rings), precision);
+    return polylabel(labeledRings(rings), precision);
 }
 
 /**
@@ -2505,8 +2505,8 @@ function ringContains(ring, x, y) {
 /**
  * Tests whether a box crosses any edge of a shape. No code calls it at present.
  *
- * @param {number} cx - box centre x
- * @param {number} cy - box centre y
+ * @param {number} cx - box center x
+ * @param {number} cy - box center y
  * @param {number} hw - half the box's width
  * @param {number} hh - half its height
  * @param {Rings} rings - the shape's outlines
@@ -2542,7 +2542,7 @@ function rectTouchesRings(cx, cy, hw, hh, rings) {
  * it moves too. Otherwise a label moves to the nearest clear spot, searching
  * outward in rings:
  *   1. a spot where the whole label is inside its path, or else on the path
- *      (its centre inside it), as near as possible;
+ *      (its center inside it), as near as possible;
  *   2. only if the path has no such spot: the nearest clear spot outside, ALWAYS
  *      with a leader line from the label's box to its path.
  * Labels never overlap other labels or leader lines. Returns, per item,
@@ -2555,7 +2555,7 @@ function rectTouchesRings(cx, cy, hw, hh, rings) {
  * early keeps its spot and later ones work around it. So several orders are
  * tried. After each pass, every label that ended up off its path (with a leader)
  * is promoted to be placed earlier next time, where it can claim room on its own
- * path while its neighbours, which have room to spare, shift within theirs. The
+ * path while its neighbors, which have room to spare, shift within theirs. The
  * best pass wins, scored by: fewest labels off their path, then fewest leaders
  * crossing a label, then the least total movement. o.passes caps the passes (8).
  *
@@ -2635,8 +2635,8 @@ function resolveLabelsOnce(items, o, order) {
     /**
      * Tests whether a box is clear of every placed label, obstacle and leader.
      *
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @returns {boolean} true if clear
@@ -2670,8 +2670,8 @@ function resolveLabelsOnce(items, o, order) {
     /**
      * Draws a straight leader from the edge of a label's box to a point.
      *
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @param {number} px - end x
@@ -2735,8 +2735,8 @@ function resolveLabelsOnce(items, o, order) {
     /**
      * Finds the shortest leader to a district that crosses no label.
      *
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @param {Point[]} free - possible end points, from freePoints
@@ -2782,8 +2782,8 @@ function resolveLabelsOnce(items, o, order) {
      * the drawn line will start) to show a readable line?
      *
      * @param {Segment} sg - the leader
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @returns {boolean} true if it is
@@ -2813,8 +2813,8 @@ function resolveLabelsOnce(items, o, order) {
     /**
      * Tests whether a box keeps the required gap from a list of boxes.
      *
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @param {Box[]} boxes - boxes { x, y, hw, hh }
@@ -2834,8 +2834,8 @@ function resolveLabelsOnce(items, o, order) {
     /**
      * Tests whether a box covers any drawn district, to find blank areas for a callout label.
      *
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @returns {boolean} true if it does
@@ -2924,7 +2924,7 @@ function resolveLabelsOnce(items, o, order) {
                         // Anything not wholly inside its path must also keep clear of
                         // the other labels' pole spots when it is the selected label.
                         if (it.fixed && !clearOf(cx, cy, hw, hh, reserved)) continue;
-                        // "On the path": the label's centre is inside its own path.
+                        // "On the path": the label's center is inside its own path.
                         // Off that, it is outside and gets a leader line.
                         if (!it.callout && dist <= reach && insideRings(cx, cy, it.rings)) {
                             if (!boundary) boundary = [cx, cy];
@@ -3069,8 +3069,8 @@ function resolveLabelsOnce(items, o, order) {
      * Tests whether a box is clear of every label and leader except one label's own.
      *
      * @param {number} x - index of the label to ignore
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @returns {boolean} true if clear
@@ -3106,10 +3106,10 @@ function resolveLabelsOnce(items, o, order) {
     }
     // ---- Repair: bring labels with a leader back onto their own path. ----
     /**
-     * Tries to bring labels with leaders back onto their own district by moving neighbours
+     * Tries to bring labels with leaders back onto their own district by moving neighbors
      * within theirs.
      *
-     * For each label off its path, try spots on its own path (centre inside it,
+     * For each label off its path, try spots on its own path (center inside it,
      * nearest the pole first) that only overlap labels which are themselves on
      * their paths. Those labels are lifted, this one is placed, and each lifted
      * label must find another clear spot on ITS own path; if any can't, the
@@ -3204,8 +3204,8 @@ function resolveLabelsOnce(items, o, order) {
     /**
      * Tests whether a box is clear of every leader.
      *
-     * @param {number} cx - box centre x
-     * @param {number} cy - box centre y
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
      * @returns {boolean} true if clear
@@ -3230,7 +3230,7 @@ function resolveLabelsOnce(items, o, order) {
         return null;
     }
     /**
-     * Tries to move one label back onto its district, shifting up to three neighbours.
+     * Tries to move one label back onto its district, shifting up to three neighbors.
      * Everything is put back if any of them can't be placed.
      *
      * @param {number} x - the label's index
@@ -3275,12 +3275,12 @@ function resolveLabelsOnce(items, o, order) {
 // ---- styles ----
 
 /**
- * Reads a colour setting: black, white, or a hex value with three or six digits. Throws an
+ * Reads a color setting: black, white, or a hex value with three or six digits. Throws an
  * error for anything else.
  *
  * @param {string} s - the setting
  * @returns {number[]} [red, green, blue], each 0 to 255
- * @throws {Error} if the setting isn't a colour
+ * @throws {Error} if the setting isn't a color
  */
 function parseColor(s) {
     var named = { black: '000000', white: 'ffffff' };
@@ -3288,7 +3288,7 @@ function parseColor(s) {
     if (named[v]) v = named[v];
     v = v.replace(/^#/, '');
     if (/^[0-9a-f]{3}$/.test(v)) v = v.charAt(0) + v.charAt(0) + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2);
-    if (!/^[0-9a-f]{6}$/.test(v)) throw new Error('Not a colour: ' + s);
+    if (!/^[0-9a-f]{6}$/.test(v)) throw new Error('Not a color: ' + s);
     return [parseInt(v.substr(0, 2), 16), parseInt(v.substr(2, 2), 16), parseInt(v.substr(4, 2), 16)];
 }
 
@@ -3576,7 +3576,7 @@ function matchShape(gb, shapeBounds, tol) {
      */
     function isSelected(shape) { return opts.geoid !== null && shape.geoid !== null && shape.geoid === opts.geoid; }
 
-    // Colour the map paths. Each SVG <path> came in as one path or compound path;
+    // Color the map paths. Each SVG <path> came in as one path or compound path;
     // they're paired up by matching bounds.
     var styledPaths = 0, unmatchedPaths = 0, selectedFound = false;
     var tol = Math.max(ab[2] - ab[0], ab[1] - ab[3]) * 0.005;
@@ -3599,13 +3599,13 @@ function matchShape(gb, shapeBounds, tol) {
         if (isSel) selectedItems.push(leaves[li]);
         styledPaths++;
     }
-    // Selected district on top, so its neighbours don't cover half its outline.
+    // Selected district on top, so its neighbors don't cover half its outline.
     for (var si = 0; si < selectedItems.length; si++) selectedItems[si].zOrder(ZOrderMethod.BRINGTOFRONT);
-    markTime('match + colour paths');
+    markTime('match + color paths');
 
     // Selected district inside a range: its path is NOT drawn (range_selected_as_dot).
     // Its pole, from the hidden group's path, gets a dot in the selected label's
-    // colour, and the label sits nearby with a leader from the dot's centre.
+    // color, and the label sits nearby with a leader from the dot's center.
     var copyNote = '', cutRings = null;
     var callout = !!(selInfo && selInfo.fromHidden && range_selected_as_dot);
     if (callout) {
@@ -3654,7 +3654,7 @@ function matchShape(gb, shapeBounds, tol) {
             }
         } else {
             copyNote = '\nDistrict ' + opts.geoid + ' is only in the hidden group, and its path could not be ' +
-                'found in the document to copy; it is labelled but not drawn.';
+                'found in the document to copy; it is labeled but not drawn.';
         }
     }
 
@@ -3670,7 +3670,7 @@ function matchShape(gb, shapeBounds, tol) {
     var copiedShape = (selInfo && selInfo.fromHidden && !callout) ? selInfo.shape : null;
     var copiedPoint = copiedShape ? labelPole(copiedShape.rings, opts.precision / scale, opts.pointMethod, opts.pointWeight) : null;
 
-    // The callout's dot: at the selected district's pole, in the label 1 colour.
+    // The callout's dot: at the selected district's pole, in the label 1 color.
     var marker = null, exportMarkers = [];
     if (callout) {
         var mPole = shapePole(selInfo.shape, selInfo.shape.rings, opts.precision / scale, opts.pointMethod, opts.pointWeight);
@@ -3748,7 +3748,7 @@ function matchShape(gb, shapeBounds, tol) {
             var lrec;
             if (isSelected(shape)) {
                 // Selected district: label 1, best fit. One line if it stays inside
-                // the shape, otherwise group 2 on a second line, centred under group 1.
+                // the shape, otherwise group 2 on a second line, centered under group 1.
                 selectedFound = true;
                 var t1 = label1From(shape.attr, opts.re1, opts.trimZeros1);
                 if (t1 === null) { noMatch++; continue; }
@@ -3834,7 +3834,7 @@ function matchShape(gb, shapeBounds, tol) {
         exportLabels.push(lr0.exp);
         labelRecs.push(lr0);
     }
-    // Lay out the wrapped labels, then centre every label on its pole.
+    // Lay out the wrapped labels, then center every label on its pole.
     if (anyRewrapped) redraw();
     for (pl = 0; pl < labelRecs.length; pl++) {
         var gbC = labelRecs[pl].tf.geometricBounds, ptC = labelRecs[pl].pt;
@@ -3844,9 +3844,9 @@ function matchShape(gb, shapeBounds, tol) {
     if (callout) overflow = 0;   // a callout label sits beside its dot by design
 
     // ---- Overlaps: shift labels off their pole where they would overlap another
-    // label (the selected one too, when it would cover its neighbours); labels with
+    // label (the selected one too, when it would cover its neighbors); labels with
     // no clear spot on their path move to the nearest clear area with a leader
-    // line in the label's own text colour. ----
+    // line in the label's own text color. ----
     var shiftedIn = 0, shiftedOut = 0, unresolved = 0, crossing = 0, selMoved = '', exportLeaders = [], shrunk = 0, unwrapped = 0;
     if ((shift_overlapping_labels && labelRecs.length > 1) || marker) {
         var items = [];
@@ -3895,7 +3895,7 @@ function matchShape(gb, shapeBounds, tol) {
             if (changed[lr]) anyChange = true;
         }
         if (anyChange) redraw();
-        // Then move each label to its spot (re-centring the changed ones) and
+        // Then move each label to its spot (re-centering the changed ones) and
         // draw its leader.
         for (lr = 0; lr < labelRecs.length; lr++) {
             var rc = labelRecs[lr], sp = spots[lr];
@@ -3918,8 +3918,8 @@ function matchShape(gb, shapeBounds, tol) {
                 var tStart = tRects ? textLeaderStart(sp.leader[2], sp.leader[3], tRects, finalBoxes, lr) : null;
                 if (tStart) { sp.leader[0] = tStart[0]; sp.leader[1] = tStart[1]; }
                 sp.leader = gapLeader(sp.leader, leader_text_gap * opts.fontSize / scale);
-                // Leader colour = the label's text colour (label 1 or label 2),
-                // unless leader_line_color names a colour.
+                // Leader color = the label's text color (label 1 or label 2),
+                // unless leader_line_color names a color.
                 var lColor = leader_line_color === 'auto'
                     ? (rc.fixed ? selected_label_fill : default_label_fill) : leader_line_color;
                 var ln = leaderLayer.pathItems.add();
@@ -3943,11 +3943,11 @@ function matchShape(gb, shapeBounds, tol) {
             var srcFile = new File(opts.svgPath);
             var base = srcFile.name.replace(/\.svg$/i, '');
             // Named like the PNG: <GEOID>.svg, or <STATEFP>.svg for the whole state.
-            var svgName = String(opts.geoid !== null ? opts.geoid : (opts.statefp || base + '_labelled')).replace(/[\\\/:*?"<>|]/g, '_');
+            var svgName = String(opts.geoid !== null ? opts.geoid : (opts.statefp || base + '_labeled')).replace(/[\\\/:*?"<>|]/g, '_');
             var outDir = opts.outputFolder || srcFile.parent.fsName;
             var outFile = new File(outDir + '/' + svgName + '.svg');
             // Never write over the source SVG itself.
-            if (outFile.fsName.toLowerCase() === srcFile.fsName.toLowerCase()) outFile = new File(outDir + '/' + svgName + '_labelled.svg');
+            if (outFile.fsName.toLowerCase() === srcFile.fsName.toLowerCase()) outFile = new File(outDir + '/' + svgName + '_labeled.svg');
             var svgOut = buildClassedSvg({
                 box: sb, scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
                 css: {
@@ -3983,7 +3983,7 @@ function matchShape(gb, shapeBounds, tol) {
             // (<STATEFP>.png, e.g. 06.png, when the whole state is selected).
             var pngSrc = new File(opts.svgPath);
             var pngName = opts.geoid !== null ? opts.geoid
-                : (opts.statefp || pngSrc.name.replace(/\.svg$/i, '') + '_labelled');
+                : (opts.statefp || pngSrc.name.replace(/\.svg$/i, '') + '_labeled');
             var suggested = new File((opts.outputFolder || pngSrc.parent.fsName) + '/' + pngName.replace(/[\\\/:*?"<>|]/g, '_') + '.png');
             var pngFile = suggested;
             if (!auto) {   // automated: save to the output folder without asking
@@ -3992,7 +3992,7 @@ function matchShape(gb, shapeBounds, tol) {
                     $.os.indexOf('Windows') >= 0 ? 'PNG image:*.png' : function (f) { return f instanceof Folder || /\.png$/i.test(f.name); });
                 skipTime(saveStart);
             }
-            if (!pngFile) throw { message: 'cancelled', cancelled: true };
+            if (!pngFile) throw { message: 'canceled', canceled: true };
             if (!/\.png$/i.test(pngFile.name)) pngFile = new File(pngFile.fsName + '.png');
             var pct = Math.max(10, Math.min(776, opts.pngScale));
             doc.selection = null;
@@ -4024,48 +4024,48 @@ function matchShape(gb, shapeBounds, tol) {
             exportNote += '\nSaved the PNG (' + check.width + ' x ' + check.height + ' px, ' + used.scale + '%' +
                 (used.clip ? ', cropped to the artboard: the first export was not a valid PNG' : '') + '): ' + pngFile.fsName;
         } catch (ePng) {
-            exportNote += ePng.cancelled ? '\nPNG not saved (cancelled).' : '\nCould not save the PNG: ' + ePng.message;
+            exportNote += ePng.canceled ? '\nPNG not saved (canceled).' : '\nCould not save the PNG: ' + ePng.message;
         }
     }
 
-    var summary = ('Labelled ' + placed + ' of ' + shapes.length + ' shapes.' + restoreNote + exportNote +
+    var summary = ('Labeled ' + placed + ' of ' + shapes.length + ' shapes.' + restoreNote + exportNote +
         (selectedFound || opts.geoid === null ? '' : '\nNo path has ' + opts.geoidAttr + ' = "' + opts.geoid + '", so nothing got label 1.') +
         copyNote +
         '\nLabel points: ' + pointMethodText(opts.pointMethod) + (opts.pointMethod === 'weighted' ? ', ' + opts.pointWeight + '%' : '') + '.' +
         (poleReplaced && opts.pointMethod === 'weighted' ? ' ' + poleReplaced + ' shape(s) had no clear line from the midpoint to the pole of inaccessibility, so Selective\'s choice was used there.' :
-            poleReplaced && opts.pointMethod === 'medial' ? ' ' + poleReplaced + ' shape(s) had too little room halfway along the medial axis, so the nearest roomier point was used there.' :
+            poleReplaced && opts.pointMethod === 'medial' ? ' ' + poleReplaced + ' shape(s) had too little room halfway along the medial axis, so the nearest point far enough from the edge was used there.' :
             poleReplaced && opts.pointMethod === 'midpoint' ? ' ' + poleReplaced + ' midpoint(s) are outside their shape and were left there.' :
             poleReplaced && opts.pointMethod === 'skeleton' ? ' ' + poleReplaced + ' shape(s) had too little room at the peak of the straight skeleton, so the pole of inaccessibility was used there.' :
             poleReplaced && opts.pointMethod === 'triangles' ? ' ' + poleReplaced + ' shape(s) had too little room in their largest triangle, so the next largest with enough room was used there.' :
             poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
-            (opts.pointMethod === 'hybrid' ? 'a point towards the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
-        (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their centre to avoid overlapping, staying on their path.' : '') +
+            (opts.pointMethod === 'hybrid' ? 'a point toward the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
+        (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their center to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line,' : 'within its district') +
             ' so it doesn\'t cover other labels.' : '') +
         (unwrapped ? '\n' + unwrapped + ' wrapped label(s) put back on fewer lines, which left more space between labels.' : '') +
         (shrunk ? '\n' + shrunk + ' label(s) set up to ' + Math.round(label_shrink_max * 100) + '% smaller to separate them or fit their path.' : '') +
         (crossing ? '\n' + crossing + ' leader line(s) had no route clear of other labels and cross one.' : '') +
-        (unresolved ? '\n' + unresolved + ' label(s) could not find any clear spot and were left on their centre.' : '') +
+        (unresolved ? '\n' + unresolved + ' label(s) could not find any clear spot and were left on their center.' : '') +
         (boldMissing ? '\nNo bold font found, so label 1 is in the regular font.' : '') +
         (wrapped ? '\nThe selected label wrapped onto two lines.' : '') +
         (overflow ? '\nThe selected label still extends outside its shape.' : '') +
         (rangeWrapped ? '\n' + rangeWrapped + ' range label(s) wrapped onto more lines.' : '') +
         (rangeOverflow ? '\n' + rangeOverflow + ' range label(s) still extend outside their shape.' : '') +
-        (opts.style ? '\nColoured ' + styledPaths + ' map paths (borders ' + style.def.width + ' pt, selected ' +
+        (opts.style ? '\nColored ' + styledPaths + ' map paths (borders ' + style.def.width + ' pt, selected ' +
             style.sel.width + ' pt).' + (unmatchedPaths ? ' ' + unmatchedPaths + ' paths in the document matched no SVG path and were left as they were.' : '') : '') +
         (noAttr ? '\n' + noAttr + ' paths have no ' + opts.attr + ' attribute.' : '') +
         (noMatch ? '\n' + noMatch + ' values matched neither pattern.' : '') +
         (failed ? '\n' + failed + ' shapes failed.' : '') + timingNote());
     if (auto) {
         var problems = [];
-        if (placed < shapes.length) problems.push((shapes.length - placed) + ' not labelled');
+        if (placed < shapes.length) problems.push((shapes.length - placed) + ' not labeled');
         if (unresolved) problems.push(unresolved + ' with no clear spot');
         if (crossing) problems.push(crossing + ' leader(s) crossing a label');
         if (opts.exportSvg && exportNote.indexOf('Saved the classed SVG') < 0) problems.push('SVG not saved');
         if (opts.exportPng && exportNote.indexOf('Saved the PNG') < 0) problems.push('PNG not saved');
         return { problems: problems, summary: summary,
-                 line: placed + '/' + shapes.length + ' labelled' + (shiftedOut ? ', ' + shiftedOut + ' with a leader' : '') +
+                 line: placed + '/' + shapes.length + ' labeled' + (shiftedOut ? ', ' + shiftedOut + ' with a leader' : '') +
                        (problems.length ? '; ' + problems.join(', ') : '') };
     }
     alert(summary);
@@ -4117,12 +4117,12 @@ function matchShape(gb, shapeBounds, tol) {
     function redraw() { app.redraw(); redrawCount++; }
 
     /**
-     * Creates a centred text label on a layer.
+     * Creates a centered text label on a layer.
      *
      * @param {Layer} layer - where to put it
      * @param {string} text - the label, with lines separated by \r
      * @param {number} size - font size in points
-     * @param {RGBColor} color - text colour
+     * @param {RGBColor} color - text color
      * @param {TextFont|null} font - the font, or null for the default
      * @returns {TextFrame} the new label
      */
@@ -4132,12 +4132,12 @@ function matchShape(gb, shapeBounds, tol) {
         return tf;
     }
     /**
-     * Sets a label's text, font, size, colour and centring.
+     * Sets a label's text, font, size, color and centering.
      *
      * @param {TextFrame} tf - the label
      * @param {string} text - its text, with lines separated by \r
      * @param {number} size - font size in points
-     * @param {RGBColor} color - text colour
+     * @param {RGBColor} color - text color
      * @param {TextFont|null} font - the font, or null to leave it
      */
     function setFrameText(tf, text, size, color, font) {
@@ -4527,11 +4527,11 @@ function matchShape(gb, shapeBounds, tol) {
     }
 
     /**
-     * Makes an Illustrator colour from a colour setting.
+     * Makes an Illustrator color from a color setting.
      *
-     * @param {string} setting - a colour (see parseColor)
-     * @returns {RGBColor} the colour
-     * @throws {Error} if the setting isn't a colour
+     * @param {string} setting - a color (see parseColor)
+     * @returns {RGBColor} the color
+     * @throws {Error} if the setting isn't a color
      */
     function rgb(setting) {
         var v = parseColor(setting), c = new RGBColor();
@@ -4569,7 +4569,7 @@ function matchShape(gb, shapeBounds, tol) {
     }
 
     /**
-     * Sets a path's fill, border colour and border width.
+     * Sets a path's fill, border color and border width.
      *
      * @param {PathItem|CompoundPathItem} item - the path
      * @param {PathStyle} st - { fill, stroke, width }
@@ -4688,7 +4688,7 @@ function matchShape(gb, shapeBounds, tol) {
             }
         });
         doc.selection = null;
-        restoreNote = '\nRestored the original art before labelling (kept in the hidden layer "' + SNAPSHOT_LAYER + '").';
+        restoreNote = '\nRestored the original art before labeling (kept in the hidden layer "' + SNAPSHOT_LAYER + '").';
         return true;
     }
 
@@ -4708,7 +4708,7 @@ function matchShape(gb, shapeBounds, tol) {
                 withLayerOpen(it.layer, function () {
                     var copy = it.item.duplicate(snap, ElementPlacement.PLACEATEND);
                     copy.name = idx + '|' + it.path + '|' + encodeURIComponent(it.item.name);
-                    // A document labelled by an older version of this script: keep
+                    // A document labeled by an older version of this script: keep
                     // its untouched range path, not the copied district or cut range.
                     if (copy.typename === 'GroupItem') {
                         var junk = [], backups = [];
@@ -4727,7 +4727,7 @@ function matchShape(gb, shapeBounds, tol) {
         snap.visible = false;
         snap.locked = true;
         restoreNote = '\nSaved a copy of the original art in the hidden layer "' + SNAPSHOT_LAYER +
-            '"; the next run restores it before labelling. Delete that layer to start over from the document as it is.';
+            '"; the next run restores it before labeling. Delete that layer to start over from the document as it is.';
     }
 
     /**
@@ -4814,7 +4814,7 @@ function matchShape(gb, shapeBounds, tol) {
      *
      * @param {string} svgPath - SVG to start with, or ''
      * @param {boolean} fromSelection - true if art was selected, which sets the map's position
-     * @returns {RunOptions|null} the chosen options, or null if cancelled
+     * @returns {RunOptions|null} the chosen options, or null if canceled
      */
     function showDialog(svgPath, fromSelection) {
         var w = new Window('dialog', 'Polylabel - label a Census district map');
@@ -4835,7 +4835,7 @@ function matchShape(gb, shapeBounds, tol) {
         var stateAttrField = attrRow('State Attribute:', statefp_attribute,
             'Holds the state\'s code, such as "06". It names the files when the whole state is chosen.');
         /**
-         * Adds a labelled attribute field to the Source SVG section.
+         * Adds a labeled attribute field to the Source SVG section.
          *
          * @param {string} label - the field's label
          * @param {string} value - its starting value
@@ -4881,7 +4881,7 @@ function matchShape(gb, shapeBounds, tol) {
         gr.add('statictext', undefined, 'District to highlight:').preferredSize.width = 230;
         var geoidList = gr.add('dropdownlist', undefined, []);
         geoidList.preferredSize.width = 320;
-        geoidList.helpTip = 'This district gets Label 1 and its own colours. Choose the first entry, the whole state, to give every district Label 2.';
+        geoidList.helpTip = 'This district gets Label 1 and its own colors. Choose the first entry, the whole state, to give every district Label 2.';
         var choices = [], loadedFrom = '';
         /**
          * Combines the file and attribute fields into one value, to tell whether the district
@@ -4938,8 +4938,8 @@ function matchShape(gb, shapeBounds, tol) {
         pathField.onChange = attrField.onChange = geoidAttrField.onChange = stateAttrField.onChange = function () {
             if (sourceKey() !== loadedFrom) loadChoices(pathField.text, currentGeoid());
         };
-        var styleBox = ps.add('checkbox', undefined, 'Colour the districts');
-        styleBox.helpTip = 'Sets the fill and border of every district. Turn it off to keep the map\'s own colours. The colours are set at the top of the script.';
+        var styleBox = ps.add('checkbox', undefined, 'Color the districts');
+        styleBox.helpTip = 'Sets the fill and border of every district. Turn it off to keep the map\'s own colors. The colors are set at the top of the script.';
         styleBox.value = true;
 
         var p1 = w.add('panel', undefined, 'Label 1: selected district (from Name Attribute)');
@@ -4968,7 +4968,7 @@ function matchShape(gb, shapeBounds, tol) {
         pointList.helpTip = 'Where each label starts. Labels that would overlap are then moved apart. Entries marked (mix) combine other methods.';
         var pointPick = 0;
         for (var pm = 0; pm < LABEL_POINT_METHODS.length; pm++) {
-            // List entries can't be given a text colour, so mixed methods are marked in words.
+            // List entries can't be given a text color, so mixed methods are marked in words.
             pointList.add('item', LABEL_POINT_METHODS[pm].text + (LABEL_POINT_METHODS[pm].mix ? ' (mix)' : ''));
             if (LABEL_POINT_METHODS[pm].id === label_point_method) pointPick = pm;
         }
@@ -4979,7 +4979,7 @@ function matchShape(gb, shapeBounds, tol) {
         weightField.helpTip = 'Weighted only: how far to slide the label point. 0 = at the geographic midpoint, 100 = at the pole of inaccessibility.';
         var pointHint = po.add('statictext', undefined, '');
         pointHint.preferredSize.width = 640;
-        // The description is blue for mixed methods. Left in the usual colour if this fails.
+        // The description is blue for mixed methods. Left in the usual color if this fails.
         var plainPen = null, mixPen = null;
         try {
             plainPen = pointHint.graphics.foregroundColor;
@@ -4988,7 +4988,7 @@ function matchShape(gb, shapeBounds, tol) {
         var size = row(po, 'Label font size (pt or auto):', String(label_font_size), 6,
             'The size of both labels. A label may be made slightly smaller to fit.');
         var prec = row(po, 'Label point precision (pt or auto):', 'auto', 6,
-            'How exactly the pole of inaccessibility is found. Leave it on auto unless labels look off-centre; smaller numbers are slower.');
+            'How exactly the pole of inaccessibility is found. Leave it on auto unless labels look off-center; smaller numbers are slower.');
         var dotRow = po.add('group');
         var dot = dotRow.add('checkbox', undefined, 'Mark each label point with a dot');
         dot.preferredSize.width = 230;
@@ -5002,7 +5002,7 @@ function matchShape(gb, shapeBounds, tol) {
         pf.alignChildren = 'left';
         var exp = pf.add('checkbox', undefined, 'Save an SVG that can be restyled with CSS');
         exp.value = export_classed_svg;
-        exp.helpTip = 'Its colours, borders and text sizes are all in one <style> block, so they are easy to edit later.';
+        exp.helpTip = 'Its colors, borders and text sizes are all in one <style> block, so they are easy to edit later.';
         var pngBox = pf.add('checkbox', undefined, 'Save a PNG image');
         pngBox.value = export_png;
         var pngScale = row(pf, 'PNG scale (% or auto = ' + png_width_px + ' px wide):', String(png_scale), 6,
@@ -5031,12 +5031,12 @@ function matchShape(gb, shapeBounds, tol) {
 
         /**
          * Keeps the setup screen in step with its choices: describes the chosen label point
-         * method, and greys out fields that aren't in use.
+         * method, and grays out fields that aren't in use.
          */
         function syncFields() {
             var chosen = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick];
             pointHint.text = chosen.hint;
-            if (mixPen && plainPen) try { pointHint.graphics.foregroundColor = chosen.mix ? mixPen : plainPen; } catch (eColour) {}
+            if (mixPen && plainPen) try { pointHint.graphics.foregroundColor = chosen.mix ? mixPen : plainPen; } catch (eColor) {}
             weightField.enabled = chosen.id === 'weighted';
             dsz.enabled = !!dot.value;
             pngScale.enabled = !!pngBox.value;
@@ -5062,7 +5062,7 @@ function matchShape(gb, shapeBounds, tol) {
                 if (currentGeoid() !== kept) { alert('The list of districts has changed. Check the selected district, then click Run again.'); continue; }
             }
             if (choices.length < 2 && !confirm('No path in this SVG has the attribute "' + geoidAttr() +
-                '", so no district can be selected and every path is labelled as a range.\n\nContinue anyway?')) continue;
+                '", so no district can be selected and every path is labeled as a range.\n\nContinue anyway?')) continue;
             var method = LABEL_POINT_METHODS[pointList.selection ? pointList.selection.index : pointPick].id;
             var weight = parseFloat(weightField.text);
             if (method === 'weighted' && !(weight >= 0 && weight <= 100)) { alert('The weight must be a number from 0 (at the geographic midpoint) to 100 (at the pole of inaccessibility).'); continue; }
@@ -5143,7 +5143,7 @@ function matchShape(gb, shapeBounds, tol) {
         }
 
         /**
-         * Adds a labelled field to a section.
+         * Adds a labeled field to a section.
          *
          * @param {Object} parent - the section
          * @param {string} label - the field's label
@@ -5218,7 +5218,7 @@ function matchShape(gb, shapeBounds, tol) {
 
     for (var i = 0; i < list.length; i++) {
         var id = list[i].value !== null ? list[i].value : (o.statefp || list[i].statefp) + ' (whole state)';
-        info.text = 'Labelling ' + (i + 1) + ' of ' + list.length + ': ' + id;
+        info.text = 'Labeling ' + (i + 1) + ' of ' + list.length + ': ' + id;
         bar.value = i;
         w.update();
         var run = {};

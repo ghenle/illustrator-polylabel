@@ -2,9 +2,9 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the centre of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Seven other methods are available, including a point between the two and the middle of the district's *medial axis* (its spine).
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the center of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Seven other methods are available, including a point between the two and the middle of the district's *medial axis* (its spine).
 
-The script also colours the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
+The script also colors the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
 ### How it works
 
@@ -16,7 +16,7 @@ Each run goes through these steps:
 2. **Ask for the settings.** The setup screen reads the SVG and lists its districts. The first entry labels the whole state.
 3. **Read the SVG.** Each path's name, GEOID and outline are read from the file. In a combined SVG, the visible map is separated from the hidden full set of districts.
 4. **Line up the file and the document.** Comparing the bounds of the two gives the scale and position that turn SVG coordinates into Illustrator ones.
-5. **Colour the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colours.
+5. **Color the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colors.
 6. **Find the label points.** Each shape's label point is found with the [method](#starting-point) chosen in the setup screen. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
 8. **Resolve overlaps.** The script tries several placement orders and keeps the one with the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
@@ -25,11 +25,11 @@ Each run goes through these steps:
 
 With **Automate** on, steps other than the setup screen repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch.
 
-### How the code is organised
+### How the code is organized
 
 | Part of `polylabel-labels.jsx` | What it does |
 |---|---|
-| `SETTINGS` block | Colours, sizes, attribute names and export options |
+| `SETTINGS` block | Colors, sizes, attribute names and export options |
 | `POLYLABEL CORE` block | All the calculation: polylabel, reading the SVG, label text, placement and building the exported SVG. It doesn't use Illustrator, so it can be tested outside it. |
 | Main run and helpers | Everything that works with the Illustrator document, plus the setup screen |
 | Driver at the end | Starts a single run, or the Automate batch and its log |
@@ -54,7 +54,7 @@ The starting values work for Census SVGs, so for a first map you only need to ch
 | Section | Options |
 |---|---|
 | **Source SVG** | The file the map was opened from, and the names of the attributes that hold each district's name, ID and state |
-| **Selected district** | The district to highlight, and whether to colour the map |
+| **Selected district** | The district to highlight, and whether to color the map |
 | **Label 1** | The selected district's text: the pattern that picks it out of the name, whether to remove leading zeros, and whether it may use two lines |
 | **Label 2** | The same for every other district, always on one line |
 | **Label position and size** | Where labels start (see [Starting point](#starting-point)), the weight for the Weighted method, the font size, and optional dots for checking label points |
@@ -108,7 +108,7 @@ All labels start at the same font size, which scales with the width of the map.
 
 ### Starting point
 
-- Every label starts centred on its shape's label point. The setup screen's **Label point** list sets how that point is found. The first three are mixes of two methods: the list marks them *(mix)*, and their description below it is blue.
+- Every label starts centered on its shape's label point. The setup screen's **Label point** list sets how that point is found. The first three are mixes of two methods: the list marks them *(mix)*, and their description below it is blue.
 
   | Method | Label point |
   |---|---|
@@ -116,13 +116,13 @@ All labels start at the same font size, which scales with the width of the map.
   | Hybrid | The same, but where the midpoint is unsuitable, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
   | Weighted | A point part of the way along that line, set by **Weight (%)**: 0 is the midpoint and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, Selective's choice is used instead. |
   | Geographic midpoint | **For testing only.** The midpoint, unaltered. In a curved shape it can be outside the shape. |
-  | Pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. It gives a label the most room. |
-  | Medial axis | Halfway along the shape's spine, the longest line down its centre. If that is too close to the edge, the nearest point along the spine with enough room. |
-  | Straight skeleton | The last place left when every side of the shape moves inwards at the same speed. If that is too close to the edge, the pole of inaccessibility. |
-  | Constrained Delaunay triangulation | The centre of the largest triangle when the shape is divided into triangles between its corners. If that is too close to the edge, the next largest with enough room. |
+  | Pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. A label there is as clear of the edges as it can be. |
+  | Medial axis | Halfway along the shape's spine, the longest line down its center. If that is too close to the edge, the nearest point along the spine with enough room. |
+  | Straight skeleton | The last place left when every side of the shape moves inward at the same speed. If that is too close to the edge, the pole of inaccessibility. |
+  | Constrained Delaunay triangulation | The center of the largest triangle when the shape is divided into triangles between its corners. If that is too close to the edge, the next largest with enough room. |
 
-- The geographic midpoint is the centre of the shape's area on the map, its balance point. It is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
-- In a curved district, the midpoint can fall outside the shape. The mixes then use another point. The Geographic midpoint method leaves the label there: it has no leader line unless it is moved, so it may look as if it belongs to a neighbour. The run summary says how many shapes were affected.
+- The geographic midpoint is the center of the shape's area on the map, its balance point. It is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
+- In a curved district, the midpoint can fall outside the shape. The mixes then use another point. The Geographic midpoint method leaves the label there: it has no leader line unless it is moved, so it may look as if it belongs to a neighbor. The run summary says how many shapes were affected.
 - A point is too close when its distance to the nearest edge is less than half the pole of inaccessibility's (`selective_min_clearance`). Set that to `0` to use every midpoint that is inside its shape.
 - For a shape made of several polygons, the point comes from the largest polygon by area, with its holes taken into account.
 
@@ -132,11 +132,11 @@ Start with Selective. Try another if labels don't sit where you want them:
 
 | If you want | Try |
 |---|---|
-| Labels that look centred, but never at the edge or outside | Selective |
-| The same, but nearer the centre in awkward shapes | Hybrid |
-| To set the balance between centred and roomy yourself | Weighted |
+| Labels that look centered, but never at the edge or outside | Selective |
+| The same, but nearer the center in awkward shapes | Hybrid |
+| To choose how far each label sits from its district's center (0%) toward the point farthest from the edges (100%) | Weighted |
 | To test where the unaltered midpoint falls (not for finished maps) | Geographic midpoint |
-| The most room around each label | Pole of inaccessibility |
+| Labels as far from their district's edges as possible | Pole of inaccessibility |
 | Labels halfway along long or curved districts | Medial axis |
 | Other ways of finding the widest part, to compare | Straight skeleton, Constrained Delaunay triangulation |
 
@@ -155,7 +155,7 @@ Selective, Hybrid and Weighted start with the geographic midpoint and the pole o
 
 The line runs straight from the midpoint to the pole of inaccessibility, and each shape has its own. Weighted's percentage is a share of that shape's line, so at the same weight a shape with a long line moves further than one with a short line. At 50%, a 40 pt line moves the label point 20 pt and a 600 pt line moves it 300 pt.
 
-**Medial axis** works differently, and doesn't use the midpoint. The medial axis is the shape's skeleton: the centres of all the circles that fit inside the shape and touch its edge in at least two places. The script finds its longest path, the spine, and uses the point halfway along it. The spine bends with the shape, so this suits long or curved districts. Its widest point isn't used, because that is the pole of inaccessibility.
+**Medial axis** works differently, and doesn't use the midpoint. The medial axis is the shape's skeleton: the centers of all the circles that fit inside the shape and touch its edge in at least two places. The script finds its longest path, the spine, and uses the point halfway along it. The spine bends with the shape, so this suits long or curved districts. Its widest point isn't used, because that is the pole of inaccessibility.
 
 The medial axis is worked out from about 600 points spaced along the outline (`MEDIAL_SAMPLES`), so it is a close approximation. Where two spots on the spine are equally near the halfway point, a small change to the outline can switch between them.
 
@@ -169,7 +169,7 @@ Tick **Mark each label point with a dot**, then run the script once for each met
 
 If changing the weight seems to make no difference, check that:
 
-- **Weighted is chosen.** The weight is ignored, and its field greyed out, for the other methods.
+- **Weighted is chosen.** The weight is ignored, and its field grayed out, for the other methods.
 - **The shape's whole line is suitable.** If not, the weight has no effect on that shape. The run summary says how many shapes this applies to.
 - **The line is long enough to notice.** In a compact shape the two points are almost in the same place.
 - **The label wasn't moved.** A label shifted to avoid an overlap no longer shows its label point.
@@ -177,7 +177,7 @@ If changing the weight seems to make no difference, check that:
 ### Rules that always apply
 
 - Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
-- A label moved so that its centre is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
+- A label moved so that its center is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
 - Labels do not cover the dot that marks a selected district inside a range, or any leader line, except in the last-resort case below (step 5).
 
 ### Overall goal
@@ -188,7 +188,7 @@ The script tries several placement orders and keeps the best result, judged in t
 2. Fewest leader lines crossing a label
 3. Least total movement
 
-The selected label is placed first, then labels from the smallest district to the largest. Labels that end up off their district are placed earlier in the next attempt. Afterwards, the script tries to bring any label with a leader back onto its district by shifting neighbours within theirs.
+The selected label is placed first, then labels from the smallest district to the largest. Labels that end up off their district are placed earlier in the next attempt. Afterward, the script tries to bring any label with a leader back onto its district by shifting neighbors within theirs.
 
 ### Where a label goes
 
@@ -196,7 +196,7 @@ Each label takes the first of these that is available:
 
 1. Its starting point, if that is clear. It does not have to fit inside the district.
 2. The nearest clear spot where the whole label fits inside its district.
-3. The nearest clear spot where the label's centre is inside its district.
+3. The nearest clear spot where the label's center is inside its district.
 4. The nearest clear spot outside, with a leader line that crosses no other label.
 5. The nearest clear spot outside, with a leader line that does cross a label. The run summary reports these.
 
@@ -204,7 +204,7 @@ Sideways moves are preferred: vertical distance counts double.
 
 ### Size and wrapping
 
-- A label may shrink by up to 7% to fit its district or keep clear of its neighbours.
+- A label may shrink by up to 7% to fit its district or keep clear of its neighbors.
 - One line is preferred. The selected label may wrap onto two lines (`District` / `7`), and a range label may wrap at its commas, when that keeps the label on its district or gives it a clean leader line.
 
 ### Selected district
@@ -216,12 +216,12 @@ Sideways moves are preferred: vertical distance counts double.
 ### Leader lines
 
 - A leader runs from the edge of the text, after a small gap, to the district's starting point. If another label covers that point, it runs to an uncovered part of the district.
-- It matches the label's text colour and the border thickness of the district.
+- It matches the label's text color and the border thickness of the district.
 - Spots that would make the leader too short to read as a line are skipped, unless no clean route exists.
 
 ### Known limitation
 
-A label counts as on its district when its centre is inside it. A selected label can therefore hang over neighbouring districts without a leader line.
+A label counts as on its district when its center is inside it. A selected label can therefore hang over neighboring districts without a leader line.
 
 ## Settings
 
@@ -229,8 +229,8 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colours of unselected districts |
-| `selected_label_fill`, `selected_path_fill` | `7c3645`, `fbf9c4` | Colours of the selected district |
+| `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colors of unselected districts |
+| `selected_label_fill`, `selected_path_fill` | `7c3645`, `fbf9c4` | Colors of the selected district |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
 | `label_font_size` | `'auto'` | Font size in points, or scaled to the map |
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
@@ -251,4 +251,4 @@ You can use the script without changing any of these. They are in the `SETTINGS`
 
 The Medial axis method was suggested by [FlorisSteenkamp/MAT](https://github.com/FlorisSteenkamp/MAT), a library that finds exact medial axes. It needs a modern JavaScript engine, which Illustrator's scripts don't have, so this script uses its own simpler version and none of the library's code. The straight skeleton and the triangulation are also the script's own.
 
-The pole of inaccessibility algorithm is ported from [mapbox/polylabel](https://github.com/mapbox/polylabel), which is released under the ISC licence; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The pole of inaccessibility algorithm is ported from [mapbox/polylabel](https://github.com/mapbox/polylabel), which is released under the ISC license; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

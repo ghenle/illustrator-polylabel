@@ -5,7 +5,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 **Terms used below**
 
 - **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
-- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the centre of its area), a point between them, or the result of another method, depending on the method chosen. Names in the code call any of them the pole.
+- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the center of its area), a point between them, or the result of another method, depending on the method chosen. Names in the code call any of them the pole.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
 - **Leader:** a line joining a moved label to its district.
@@ -22,7 +22,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 - [Building the exported SVG](#building-the-exported-svg)
 - [Geometry helpers](#geometry-helpers)
 - [Placing the labels](#placing-the-labels)
-- [Colours, sizes and matching](#colours-sizes-and-matching)
+- [Colors, sizes and matching](#colors-sizes-and-matching)
 - [Inside a run](#inside-a-run)
 - [PNG check, text and timing](#png-check-text-and-timing)
 - [Working with the document's art](#working-with-the-documents-art)
@@ -31,7 +31,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 
 ## Illustrator functions used
 
-The script calls these functions, properties and constants from Illustrator and its script engine, ExtendScript. Names link to the community-maintained copy of Adobe's scripting guides at docsforadobe.dev. The calculation functions, in the sections from "Finding the label point" to "Colours, sizes and matching", use none of them.
+The script calls these functions, properties and constants from Illustrator and its script engine, ExtendScript. Names link to the community-maintained copy of Adobe's scripting guides at docsforadobe.dev. The calculation functions, in the sections from "Finding the label point" to "Colors, sizes and matching", use none of them.
 
 The `#target illustrator` line at the top of the script is an ExtendScript [preprocessor directive](https://extendscript.docsforadobe.dev/extendscript-tools-features/preprocessor-directives/#target-name) that makes the script run in Illustrator.
 
@@ -40,7 +40,7 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | Name | What the script uses it for | Used by |
 |---|---|---|
 | [`app.documents`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationdocuments) | The open documents. Checked to make sure a map is open. | [`polylabelRun`](#polylabelrunpreset) |
-| [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument) | The document in front, which is the one that gets labelled. | [`polylabelRun`](#polylabelrunpreset) |
+| [`app.activeDocument`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationactivedocument) | The document in front, which is the one that gets labeled. | [`polylabelRun`](#polylabelrunpreset) |
 | [`app.redraw()`](https://ai-scripting.docsforadobe.dev/jsobjref/Application/#applicationredraw) | Makes Illustrator lay out text and update the screen. Text has no reliable size until this runs. | [`redraw`](#redraw) |
 | `app.executeMenuCommand()` | Runs a menu command by its internal name. Used for Pathfinder's Minus Front (`Live Pathfinder Subtract`) and then `expandStyle`. The scripting guide doesn't document this function, so it has no link. | [`subtractFront`](#subtractfrontback-front) |
 | [`app.textFonts, getByName()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFonts/#textfontsgetbyname) | The installed fonts, searched for a bold font for label 1. | [`label1Font`](#label1font) |
@@ -84,7 +84,7 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | [`PathPoint.anchor`](https://ai-scripting.docsforadobe.dev/jsobjref/PathPoint/#pathpointanchor) | The position of a path point. | [`itemRings`](#itemringsitem) |
 | [`PathItem.closed, clipping, guides`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemclosed) | Tell map shapes apart from open lines, clipping masks and guides. | [`walk`](#walkitems), [`collectShapes`](#collectshapesitems-out), [`collectLayerItems`](#collectlayeritemslayers-out) |
 | [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor) | A path's fill and border. | [`polylabelRun`](#polylabelrunpreset), [`applyPathStyle`](#applypathstyleitem-st) |
-| [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred) | A colour made from red, green and blue. | [`polylabelRun`](#polylabelrunpreset), [`rgb`](#rgbsetting) |
+| [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred) | A color made from red, green and blue. | [`polylabelRun`](#polylabelrunpreset), [`rgb`](#rgbsetting) |
 
 ### Text
 
@@ -92,8 +92,8 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 |---|---|---|
 | [`TextFrameItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItems/#textframeitemsadd) | Creates a text label. | [`newLabelFrame`](#newlabelframelayer-text-size-color-font), [`label1Font`](#label1font) |
 | [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents) | A label's text. `\r` starts a new line. | [`setFrameText`](#setframetexttf-text-size-color-font), [`label1Font`](#label1font), [`textLineRects`](#textlinerectstf) |
-| [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes) | Font, size and colour of text. | [`polylabelRun`](#polylabelrunpreset), [`setFrameText`](#setframetexttf-text-size-color-font), [`label1Font`](#label1font) |
-| [`TextRange.paragraphAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangeparagraphattributes) | Paragraph settings, used to centre labels. | [`setFrameText`](#setframetexttf-text-size-color-font) |
+| [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes) | Font, size and color of text. | [`polylabelRun`](#polylabelrunpreset), [`setFrameText`](#setframetexttf-text-size-color-font), [`label1Font`](#label1font) |
+| [`TextRange.paragraphAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangeparagraphattributes) | Paragraph settings, used to center labels. | [`setFrameText`](#setframetexttf-text-size-color-font) |
 | [`TextFrameItem.createOutline()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcreateoutline) | Turns text into paths. A temporary copy is outlined to measure the letters. | [`textLineRects`](#textlinerectstf) |
 
 ### Constants
@@ -164,12 +164,12 @@ A label point: where a shape's label starts. It is inside the shape, except that
 
 A square being searched by polylabel.
 
-- `x` (number): centre x
-- `y` (number): centre y
+- `x` (number): center x
+- `y` (number): center y
 - `h` (number): half its size
-- `d` (number): signed distance from its centre to the shape's edge
+- `d` (number): signed distance from its center to the shape's edge
 - `max` (number): best distance any point in it could have
-- `near` (number, optional): index of the edge nearest its centre
+- `near` (number, optional): index of the edge nearest its center
 
 ### Type: `Shape`
 
@@ -216,10 +216,10 @@ The size of a label's box.
 
 ### Type: `Box`
 
-A box, by its centre and half sizes.
+A box, by its center and half sizes.
 
-- `x` (number): centre x
-- `y` (number): centre y
+- `x` (number): center x
+- `y` (number): center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 
@@ -262,9 +262,9 @@ A label to place, in SVG units.
 
 Where a label goes.
 
-- `x` (number): centre x
-- `y` (number): centre y
-- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its centre inside), 'outside' or 'unresolved' (no clear spot)
+- `x` (number): center x
+- `y` (number): center y
+- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot)
 - `leader` (Segment or null): its leader line
 - `scale` (number, optional): size to use, 1 = full size
 - `alt` (number, optional): index of the wrapping to use
@@ -301,27 +301,27 @@ A label being created, with its text frame. Only the main properties are listed.
 
 How a map path is drawn.
 
-- `fill` (RGBColor): fill colour
-- `stroke` (RGBColor): border colour
+- `fill` (RGBColor): fill color
+- `stroke` (RGBColor): border color
 - `width` (number): border width in points
 
 ### Type: `CssSettings`
 
-Values for the exported SVG's style block. Colours are CSS colours; sizes are in points.
+Values for the exported SVG's style block. Colors are CSS colors; sizes are in points.
 
 - `defFill` (string): default fill
-- `defStroke` (string): default border colour
+- `defStroke` (string): default border color
 - `defWidth` (number): default border width
 - `selFill` (string): selected fill
-- `selStroke` (string): selected border colour
+- `selStroke` (string): selected border color
 - `selWidth` (number): selected border width
-- `defLabel` (string): label 2 colour
-- `selLabel` (string): label 1 colour
+- `defLabel` (string): label 2 color
+- `selLabel` (string): label 1 color
 - `fontSize` (number): full label size
 - `bold` (boolean): true for a bold label 1
 - `fontFamily` (string): CSS font list
 - `shrink` (number): most a label may shrink
-- `leaderColor` (string or null): colour for every leader, or null to match the labels
+- `leaderColor` (string or null): color for every leader, or null to match the labels
 - `leaderWidth` (number or null): width for every leader, or null to match the borders
 
 ### Type: `ExportData`
@@ -352,7 +352,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `choices` (Choice[]): the district list
 - `pointMethod` (string): how label points are found: the id of an entry in `LABEL_POINT_METHODS`
 - `pointWeight` (number): Weighted: how far from the midpoint to the pole, 0 to 100
-- `style` (boolean): colour the map paths
+- `style` (boolean): color the map paths
 - `re1` (RegExp): label 1 regex
 - `re2` (RegExp): label 2 regex
 - `trimZeros1` (boolean): trim zeros in label 1
@@ -380,7 +380,7 @@ What an automated run reports to the driver.
 
 ### `polylabelRun(preset)`
 
-Does one complete labelling run: restores the original art, shows the setup screen (unless given a preset), reads the SVG, colours the map, places the labels, saves the files and reports a summary. The settings and every function except the driver live inside it.
+Does one complete labeling run: restores the original art, shows the setup screen (unless given a preset), reads the SVG, colors the map, places the labels, saves the files and reports a summary. The settings and every function except the driver live inside it.
 
 - `preset` (RunOptions or null): null for an interactive run, or the options of an automated run
 - **Returns** (Object or RunResult or undefined): { automate: RunOptions } when Automate was ticked; a RunResult from an automated run; otherwise nothing
@@ -407,8 +407,8 @@ Finds the pole of inaccessibility: the point inside a shape that is farthest fro
 
 *Helper inside `polylabel`.* Measures a cell and queues it, or drops it early when it cannot contain a better point.
 
-- `cx` (number): cell centre x
-- `cy` (number): cell centre y
+- `cx` (number): cell center x
+- `cy` (number): cell center y
 - `ch` (number): half the cell's size
 - `near` (number): index in segs of the parent cell's nearest edge
 
@@ -425,8 +425,8 @@ Finds the pole of inaccessibility: the point inside a shape that is farthest fro
 
 Makes a search cell with its signed distance and the best distance any point in it could have.
 
-- `x` (number): centre x
-- `y` (number): centre y
+- `x` (number): center x
+- `y` (number): center y
 - `h` (number): half the cell's size (0 for a single point)
 - `rings` (Rings): the shape's outlines
 - **Returns** (Cell): the cell
@@ -672,11 +672,11 @@ Escapes the characters that have a meaning in XML.
 
 ### `hexColor(setting)`
 
-Converts a colour setting to CSS form.
+Converts a color setting to CSS form.
 
-- `setting` (string): a colour (see parseColor)
+- `setting` (string): a color (see parseColor)
 - **Returns** (string): such as "#7ea9d6"
-- **Throws** (Error): if the setting isn't a colour
+- **Throws** (Error): if the setting isn't a color
 
 ### `fmt(v)`
 
@@ -687,7 +687,7 @@ Formats a number for the SVG, with at most two decimals.
 
 ### `buildCss(css)`
 
-Builds the exported SVG's style block from the colours, widths and font settings.
+Builds the exported SVG's style block from the colors, widths and font settings.
 
 - `css` (CssSettings): the values to use
 - **Returns** (string): the CSS rules
@@ -752,8 +752,8 @@ Makes label 1, the selected district's text, in two parts so it can wrap.
 
 Tests whether a box lies wholly inside a shape.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `halfW` (number): half the box's width
 - `halfH` (number): half its height
 - `rings` (Rings): the shape's outlines
@@ -855,12 +855,12 @@ Splits a shape into separate polygons, each with its own holes.
 
 ### `shapeMidpoint(rings)`
 
-Finds a shape's geographic midpoint: the centre of its area on the map, its balance point. Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
+Finds a shape's geographic midpoint: the center of its area on the map, its balance point. Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
 
 - `rings` (Rings): the shape's outlines
 - **Returns** (Pole or null): the midpoint, or null if the shape has no area. Its distance is negative if it lies outside the shape.
 
-### `labelledRings(rings)`
+### `labeledRings(rings)`
 
 Gets the part of a shape that its label point is worked out from: the largest polygon when prefer_largest_polygon is on, otherwise the whole shape.
 
@@ -869,7 +869,7 @@ Gets the part of a shape that its label point is worked out from: the largest po
 
 ### `pointAlongLine(mid, pole, rings, weight)`
 
-Finds a point part of the way along the straight line from a shape's midpoint to its pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardsPole` for what far enough means).
+Finds a point part of the way along the straight line from a shape's midpoint to its pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardPole` for what far enough means).
 
 - `mid` (Pole): the midpoint
 - `pole` (Pole): the pole of inaccessibility
@@ -877,7 +877,7 @@ Finds a point part of the way along the straight line from a shape's midpoint to
 - `weight` (number): how far along the line, in percent: 0 = the midpoint, 100 = the pole
 - **Returns** (Pole or null): the point, or null if any part of the line is unsuitable
 
-### `pointTowardsPole(mid, pole, rings)`
+### `pointTowardPole(mid, pole, rings)`
 
 Finds the nearest point to a shape's midpoint that is inside the shape and far enough from its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough means at least `selective_min_clearance` times the pole's distance to the nearest edge.
 
@@ -888,7 +888,7 @@ Finds the nearest point to a shape's midpoint that is inside the shape and far e
 
 ### `outlineSamples(rings, count)`
 
-Places points evenly along a polygon's outlines, each linked to its neighbours. Outlines are followed in the direction that keeps the inside of the polygon on the same side.
+Places points evenly along a polygon's outlines, each linked to its neighbors. Outlines are followed in the direction that keeps the inside of the polygon on the same side.
 
 - `rings` (Rings): the polygon: its outline, then its holes
 - `count` (number): about how many points to place in all
@@ -899,7 +899,7 @@ Places points evenly along a polygon's outlines, each linked to its neighbours. 
 Joins points into triangles whose surrounding circles hold no other point (a Delaunay triangulation), adding the points from left to right.
 
 - `pts` (Object[]): the points, each with x and y
-- **Returns** (Object[]): the triangles as { v, x, y, r2 }: the indexes of the three points, and the circle through them (its centre and squared radius)
+- **Returns** (Object[]): the triangles as { v, x, y, r2 }: the indexes of the three points, and the circle through them (its center and squared radius)
 
 ### `triangle(a, b, c)`
 
@@ -950,7 +950,7 @@ Simplifies an outline: leaves out points that are within a set distance of the l
 
 ### `skeletonPeak(rings)`
 
-Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the outline as every side moves inwards at the same speed; the peak is the last place left when the outline has shrunk to nothing. The outline is simplified first. If the shape has several polygons, only the largest is used.
+Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the outline as every side moves inward at the same speed; the peak is the last place left when the outline has shrunk to nothing. The outline is simplified first. If the shape has several polygons, only the largest is used.
 
 - `rings` (Rings): the shape's outlines
 - **Returns** (Object or null): the peak as { x, y, height }, where height is how far the sides had moved; null if it could not be found
@@ -978,7 +978,7 @@ Finds a shape's straight skeleton point: the peak of its straight skeleton. If t
 Divides a shape into triangles that use only its own corners and never cross its outline, and are otherwise as close to even-sided as possible (a constrained Delaunay triangulation). If the shape has several polygons, only the largest is used.
 
 - `rings` (Rings): the shape's outlines
-- **Returns** (Object[]): the triangles inside the shape as { x, y, area }: the centre and area of each
+- **Returns** (Object[]): the triangles inside the shape as { x, y, area }: the center and area of each
 
 ### `turn(a, b, c)`
 
@@ -1000,7 +1000,7 @@ Divides a shape into triangles that use only its own corners and never cross its
 
 ### `trianglePoint(rings, pole)`
 
-Finds a shape's triangulation point: the centre of the largest triangle in its constrained Delaunay triangulation. If that is too close to the shape's edge (see `selective_min_clearance`), the next largest with enough room is used, or failing that the pole of inaccessibility.
+Finds a shape's triangulation point: the center of the largest triangle in its constrained Delaunay triangulation. If that is too close to the shape's edge (see `selective_min_clearance`), the next largest with enough room is used, or failing that the pole of inaccessibility.
 
 - `rings` (Rings): the shape's outlines
 - `pole` (Pole): the shape's pole of inaccessibility
@@ -1008,7 +1008,7 @@ Finds a shape's triangulation point: the centre of the largest triangle in its c
 
 ### `labelPole(rings, precision, method, weight)`
 
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardsPole`). The weighted method uses a point part of the way along that line, or the selective method's choice if any of the line is unsuitable (see `pointAlongLine`). The medial method uses the middle of the shape's medial axis (see `medialPoint`), the skeleton method the peak of its straight skeleton (see `skeletonPoint`) and the triangles method the largest triangle of its constrained Delaunay triangulation (see `trianglePoint`). The midpoint method uses the midpoint as it is, even if it is outside the shape.
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardPole`). The weighted method uses a point part of the way along that line, or the selective method's choice if any of the line is unsuitable (see `pointAlongLine`). The medial method uses the middle of the shape's medial axis (see `medialPoint`), the skeleton method the peak of its straight skeleton (see `skeletonPoint`) and the triangles method the largest triangle of its constrained Delaunay triangulation (see `trianglePoint`). The midpoint method uses the midpoint as it is, even if it is outside the shape.
 
 - `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
@@ -1049,8 +1049,8 @@ Tests whether a point is inside a single ring.
 
 Tests whether a box crosses any edge of a shape. No code calls it at present.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half the box's width
 - `hh` (number): half its height
 - `rings` (Rings): the shape's outlines
@@ -1086,8 +1086,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a box is clear of every placed label, obstacle and leader.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - **Returns** (boolean): true if clear
@@ -1103,8 +1103,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Draws a straight leader from the edge of a label's box to a point.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - `px` (number): end x
@@ -1134,8 +1134,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Finds the shortest leader to a district that crosses no label.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - `free` (Point[]): possible end points, from freePoints
@@ -1157,8 +1157,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 *Helper inside `resolveLabelsOnce`.* Tests whether a leader would be long enough to read as a line.
 
 - `sg` (Segment): the leader
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - **Returns** (boolean): true if it is
@@ -1175,8 +1175,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a box keeps the required gap from a list of boxes.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - `boxes` (Box[]): boxes { x, y, hw, hh }
@@ -1186,8 +1186,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a box covers any drawn district, to find blank areas for a callout label.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - **Returns** (boolean): true if it does
@@ -1210,8 +1210,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 *Helper inside `resolveLabelsOnce`.* Tests whether a box is clear of every label and leader except one label's own.
 
 - `x` (number): index of the label to ignore
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - **Returns** (boolean): true if clear
@@ -1226,7 +1226,7 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 ### `repairLeaders()`
 
-*Helper inside `resolveLabelsOnce`.* Tries to bring labels with leaders back onto their own district by moving neighbours within theirs.
+*Helper inside `resolveLabelsOnce`.* Tries to bring labels with leaders back onto their own district by moving neighbors within theirs.
 
 ### `lift(idxs)`
 
@@ -1268,8 +1268,8 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a box is clear of every leader.
 
-- `cx` (number): box centre x
-- `cy` (number): box centre y
+- `cx` (number): box center x
+- `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
 - **Returns** (boolean): true if clear
@@ -1283,20 +1283,20 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 ### `tryRepair(x)`
 
-*Helper inside `resolveLabelsOnce`.* Tries to move one label back onto its district, shifting up to three neighbours. Everything is put back if any of them can't be placed.
+*Helper inside `resolveLabelsOnce`.* Tries to move one label back onto its district, shifting up to three neighbors. Everything is put back if any of them can't be placed.
 
 - `x` (number): the label's index
 - **Returns** (boolean): true if it worked
 
-## Colours, sizes and matching
+## Colors, sizes and matching
 
 ### `parseColor(s)`
 
-Reads a colour setting: black, white, or a hex value with three or six digits. Throws an error for anything else.
+Reads a color setting: black, white, or a hex value with three or six digits. Throws an error for anything else.
 
 - `s` (string): the setting
 - **Returns** (number[]): [red, green, blue], each 0 to 255
-- **Throws** (Error): if the setting isn't a colour
+- **Throws** (Error): if the setting isn't a color
 
 ### `autoStrokeWidths(mapWidthPt)`
 
@@ -1427,24 +1427,24 @@ Makes Illustrator lay out pending text and redraw, and counts it for the timing 
 
 ### `newLabelFrame(layer, text, size, color, font)`
 
-Creates a centred text label on a layer.
+Creates a centered text label on a layer.
 
 - `layer` (Layer): where to put it
 - `text` (string): the label, with lines separated by \r
 - `size` (number): font size in points
-- `color` (RGBColor): text colour
+- `color` (RGBColor): text color
 - `font` (TextFont or null): the font, or null for the default
 - **Returns** (TextFrame): the new label
 - **Illustrator:** [`TextFrameItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItems/#textframeitemsadd)
 
 ### `setFrameText(tf, text, size, color, font)`
 
-Sets a label's text, font, size, colour and centring.
+Sets a label's text, font, size, color and centering.
 
 - `tf` (TextFrame): the label
 - `text` (string): its text, with lines separated by \r
 - `size` (number): font size in points
-- `color` (RGBColor): text colour
+- `color` (RGBColor): text color
 - `font` (TextFont or null): the font, or null to leave it
 - **Illustrator:** [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`TextRange.paragraphAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangeparagraphattributes), [`Justification`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#justification)
 
@@ -1618,11 +1618,11 @@ Cuts one path out of another with Pathfinder (Minus Front), keeping a hidden bac
 
 ### `rgb(setting)`
 
-Makes an Illustrator colour from a colour setting.
+Makes an Illustrator color from a color setting.
 
-- `setting` (string): a colour (see parseColor)
-- **Returns** (RGBColor): the colour
-- **Throws** (Error): if the setting isn't a colour
+- `setting` (string): a color (see parseColor)
+- **Returns** (RGBColor): the color
+- **Throws** (Error): if the setting isn't a color
 - **Illustrator:** [`RGBColor`](https://ai-scripting.docsforadobe.dev/jsobjref/RGBColor/#rgbcolorred)
 
 ### `docBoundsOf(shape)`
@@ -1642,7 +1642,7 @@ Collects closed paths and compound paths, looking inside groups and layers.
 
 ### `applyPathStyle(item, st)`
 
-Sets a path's fill, border colour and border width.
+Sets a path's fill, border color and border width.
 
 - `item` (PathItem or CompoundPathItem): the path
 - `st` (PathStyle): { fill, stroke, width }
@@ -1739,12 +1739,12 @@ Shows the setup screen and checks what was entered.
 
 - `svgPath` (string): SVG to start with, or ''
 - `fromSelection` (boolean): true if art was selected, which sets the map's position
-- **Returns** (RunOptions or null): the chosen options, or null if cancelled
+- **Returns** (RunOptions or null): the chosen options, or null if canceled
 - **Illustrator:** [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert), [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`confirm()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#confirm), [`Folder`](https://extendscript.docsforadobe.dev/file-system-access/folder-object/)
 
 ### `attrRow(label, value, tip)`
 
-*Helper inside `showDialog`.* Adds a labelled attribute field to the Source SVG section.
+*Helper inside `showDialog`.* Adds a labeled attribute field to the Source SVG section.
 
 - `label` (string): the field's label
 - `value` (string): its starting value
@@ -1808,7 +1808,7 @@ Shows the setup screen and checks what was entered.
 
 ### `syncFields()`
 
-*Helper inside `showDialog`.* Keeps the setup screen in step with its choices: describes the chosen label point method, and greys out fields that aren't in use.
+*Helper inside `showDialog`.* Keeps the setup screen in step with its choices: describes the chosen label point method, and grays out fields that aren't in use.
 
 ### `outputPrefsFile()`
 
@@ -1840,7 +1840,7 @@ Shows the setup screen and checks what was entered.
 
 ### `row(parent, label, value, chars, tip)`
 
-*Helper inside `showDialog`.* Adds a labelled field to a section.
+*Helper inside `showDialog`.* Adds a labeled field to a section.
 
 - `parent` (Object): the section
 - `label` (string): the field's label

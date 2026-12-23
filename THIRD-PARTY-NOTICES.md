@@ -1,6 +1,6 @@
 # Third-party notices
 
-`polylabel-labels.jsx` includes a port of [mapbox/polylabel](https://github.com/mapbox/polylabel), used under this licence:
+`polylabel-labels.jsx` includes a port of [mapbox/polylabel](https://github.com/mapbox/polylabel), used under this license:
 
 ```text
 ISC License
