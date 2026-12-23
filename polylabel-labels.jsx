@@ -179,7 +179,7 @@ var default_path_fill = '7ea9d6';          // district color
 var default_path_stroke_color = 'white';   // border color
 var default_path_stroke_width = 'auto';    // border width
 // The selected district.
-var selected_label_fill = '7c3645';        // text color of label 1
+var selected_label_fill = '77050b';        // text color of label 1
 var selected_path_fill = 'fbf9c4';         // district color
 var selected_path_stroke_color = 'white';  // border color
 var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)

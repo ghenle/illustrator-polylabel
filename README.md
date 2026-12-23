@@ -278,7 +278,7 @@ You can use the script without changing any of these. They are in the **Settings
 |---|---|---|
 | `selected_geoid` | `'0646'` | Entry the district list starts on. `null`, or a GEOID that isn't in the SVG, starts it on the whole state |
 | `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colors of unselected districts |
-| `selected_label_fill`, `selected_path_fill` | `7c3645`, `fbf9c4` | Colors of the selected district |
+| `selected_label_fill`, `selected_path_fill` | `77050b`, `fbf9c4` | Colors of the selected district |
 | `default_path_stroke_color`, `selected_path_stroke_color` | `white`, `white` | Border colors |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
 | `label_font_size` | `'auto'` | Font size in points, or scaled to the map |
