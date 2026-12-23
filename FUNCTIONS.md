@@ -5,7 +5,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 **Terms used below**
 
 - **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
-- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the center of its area), a point between them, or the result of another method, depending on the method chosen. Names in the code call any of them the pole.
+- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the center of its area), the middle of its medial axis, a point between two of these, or the result of another method, depending on the method chosen. Names in the code call any of them the pole.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
 - **Leader:** a line joining a moved label to its district.
@@ -351,7 +351,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `outputFolder` (string): output folder, or ''
 - `choices` (Choice[]): the district list
 - `pointMethod` (string): how label points are found: the id of an entry in `LABEL_POINT_METHODS`
-- `pointWeight` (number): Weighted: how far from the midpoint to the pole, 0 to 100
+- `pointWeight` (number): Weighted: how far from the medial axis point to the pole, 0 to 100
 - `style` (boolean): color the map paths
 - `re1` (RegExp): label 1 regex
 - `re2` (RegExp): label 2 regex
@@ -867,14 +867,14 @@ Gets the part of a shape that its label point is worked out from: the largest po
 - `rings` (Rings): the shape's outlines
 - **Returns** (Rings): the outlines to use
 
-### `pointAlongLine(mid, pole, rings, weight)`
+### `pointAlongLine(start, pole, rings, weight)`
 
-Finds a point part of the way along the straight line from a shape's midpoint to its pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardPole` for what far enough means).
+Finds a point part of the way along the straight line from a starting point to a shape's pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardPole` for what far enough means).
 
-- `mid` (Pole): the midpoint
+- `start` (Pole): the starting point
 - `pole` (Pole): the pole of inaccessibility
 - `rings` (Rings): the shape's outlines
-- `weight` (number): how far along the line, in percent: 0 = the midpoint, 100 = the pole
+- `weight` (number): how far along the line, in percent: 0 = the start, 100 = the pole
 - **Returns** (Pole or null): the point, or null if any part of the line is unsuitable
 
 ### `pointTowardPole(mid, pole, rings)`
@@ -1008,7 +1008,7 @@ Finds a shape's triangulation point: the center of the largest triangle in its c
 
 ### `labelPole(rings, precision, method, weight)`
 
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardPole`). The weighted method uses a point part of the way along that line, or the selective method's choice if any of the line is unsuitable (see `pointAlongLine`). The medial method uses the middle of the shape's medial axis (see `medialPoint`), the skeleton method the peak of its straight skeleton (see `skeletonPoint`) and the triangles method the largest triangle of its constrained Delaunay triangulation (see `trianglePoint`). The midpoint method uses the midpoint as it is, even if it is outside the shape.
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardPole`). The medial method uses the middle of the shape's medial axis (see `medialPoint`). The weighted method uses a point part of the way along the line from there to the pole, or the medial method's choice if any of the line is unsuitable (see `pointAlongLine`). The skeleton method uses the peak of the shape's straight skeleton (see `skeletonPoint`) and the triangles method the largest triangle of its constrained Delaunay triangulation (see `trianglePoint`). The midpoint method uses the midpoint as it is, even if it is outside the shape.
 
 - `rings` (Rings): the shape's outlines
 - `precision` (number): see polylabel
