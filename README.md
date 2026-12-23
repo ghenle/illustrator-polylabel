@@ -208,9 +208,11 @@ If changing the weight seems to make no difference, check that:
 
 ### Rules that always apply
 
+With **MyCD** ticked, the margin and overlap rules below still hold, but [its own rules](#labels-with-mycd) replace the rest.
+
 - Labels stay out of the blank margin around the map. The only exception is a map where a label would otherwise have no clear spot.
 - Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
-- A label moved so that its center is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
+- Without MyCD, a label moved so that its center is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
 - Labels do not cover the dot that marks a selected district inside a range, or any leader line, except in the last-resort case below (step 5).
 
 ### Overall goal
@@ -266,16 +268,23 @@ The run summary lists the hidden labels.
 
 A label counts as on its district when its center is inside it. A selected label can therefore hang over neighboring districts without a leader line.
 
+With MyCD, a selected label placed beside a small inland district covers part of its neighbors, because no blank area is close enough.
+
 ## Settings
 
-You can use the script without changing any of these. They are in the **Settings** and **Styling** sections at the top of the script, where each one is explained. Those marked *(setup screen)* there are only that screen's starting values. The main ones are:
+You can use the script without changing any of these. They are in the **Settings** and **Styling** sections at the top of the script, where each one is explained. Those marked *(setup screen)* there are only that screen's starting values.
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `selected_geoid` | `'0646'` | Entry the district list starts on. `null`, or a GEOID that isn't in the SVG, starts it on the whole state |
 | `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colors of unselected districts |
 | `selected_label_fill`, `selected_path_fill` | `7c3645`, `fbf9c4` | Colors of the selected district |
+| `default_path_stroke_color`, `selected_path_stroke_color` | `white`, `white` | Border colors |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
 | `label_font_size` | `'auto'` | Font size in points, or scaled to the map |
+| `label_1_bold` | `true` | Set the selected label in bold |
+| `css_font_family` | `"Myriad Pro", Arial, sans-serif` | Fonts named in the saved SVG, first choice first |
+| `shift_overlapping_labels` | `true` | Move labels that would overlap. `false` leaves them where they start, except with MyCD or a dot |
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
 | `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
 | `horizontal_preference` | `2` | How many times its length a vertical move counts |
@@ -283,10 +292,15 @@ You can use the script without changing any of these. They are in the **Settings
 | `weighted_position` | `50` | Weighted: starting value for how far the point is from the medial axis point to the pole of inaccessibility, in percent |
 | `selective_min_clearance` | `0.5` | Every method except Geographic midpoint and Pole of inaccessibility: least distance to the edge a label point needs, as a share of the pole of inaccessibility's. Higher values replace a method's first choice more often |
 | `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
+| `range_group_suffix` | `'with_range'` | How the id of the map's group ends in an SVG with ranges |
+| `wrap_range_labels` | `true` | Let long range labels wrap at their commas |
+| `range_selected_as_dot` | `true` | Mark a selected district inside a range with a dot. `false` draws the district on top of the range |
 | `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |
+| `leader_line_color`, `leader_line_width` | `'auto'` | Leader color and width; `'auto'` = the label's text color and the district's border width |
 | `leader_text_gap` | `0.1` | Gap between text and leader, as a fraction of the font size |
 | `leader_min_length` | `0.5` | Shortest visible leader, as a fraction of the font size |
+| `export_classed_svg`, `export_png` | `true`, `true` | Whether the SVG and PNG boxes start ticked |
 | `export_margin` | `0.05` | Blank margin on every side of the SVG and PNG, as a fraction of the map's longer side. `0` = none |
 | `png_max_width`, `png_max_height` | `2400`, `2400` | Starting values for the PNG's maximum width and height in pixels, margin included |
 | `mycd` | `false` | Whether MyCD starts ticked |
@@ -295,6 +309,18 @@ You can use the script without changing any of these. They are in the **Settings
 | `mycd_min_on_district` | `0.5` | Least share of a label that must be on its own district for MyCD to show it |
 | `mycd_min_on_range` | `0.3` | The same for a range label that has no spot at that share |
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
+
+## Tested maps
+
+The placement rules were checked on every district and the whole state of three maps, outside Illustrator and with estimated text widths, using the Selective method:
+
+| State | Districts | Ranges | Leader lines per map | Labels hidden with MyCD |
+|---|---|---|---|---|
+| Alabama | 7 | No | 0 | 0 |
+| California | 52 | Yes | 0 to 1 | 8 to 12 |
+| Texas | 38 | No | 0 to 2 | 10 to 13 |
+
+No labels overlapped, no leader line crossed a label, and no label entered the margin.
 
 ## Credits
 
