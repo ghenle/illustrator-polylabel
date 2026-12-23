@@ -59,7 +59,7 @@ The starting values work for Census SVGs, so for a first map you only need to ch
 | **Label 2** | The same for every other district, always on one line |
 | **Label position and size** | Where labels start (see [Starting point](#starting-point)), the weight for the Weighted method, the font size, and optional dots for checking label points |
 | **Files to save** | Whether to save an SVG and a PNG, the PNG's size, and the output folder |
-| **Automate** | Makes a map for every entry in the list |
+| **Automate** | Makes a map image for every entry in the list |
 
 A size set to `auto` fits the size of the map.
 
