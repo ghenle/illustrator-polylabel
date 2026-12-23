@@ -267,7 +267,7 @@ function contrastRatio(a, b) {
  */
 function contrastText(ratio) {
     // Rounded down, so a ratio just short of a level never reads as if it met it.
-    return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : ratio >= 4.5 ? 'AA' : 'below AA') + ')';
+    return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : (ratio >= 4.5 ? 'AA' : 'below AA')) + ')';
 }
 
 /**
@@ -278,7 +278,7 @@ function contrastText(ratio) {
  * @returns {number} the smallest size to use, as a share of full size: 1 = never smaller
  */
 function smallestScale(ratio, fullPx) {
-    var px = ratio >= 7 ? mycd_min_font_px_aaa : ratio >= 4.5 ? mycd_min_font_px_aa : fullPx;
+    var px = ratio >= 7 ? mycd_min_font_px_aaa : (ratio >= 4.5 ? mycd_min_font_px_aa : fullPx);
     return Math.min(1, Math.ceil(1000 * px / fullPx) / 1000);
 }
 
@@ -1293,8 +1293,8 @@ function shapeTriangles(rings) {
             var x = ring[i][0], y = ring[i][1];
             // Points almost on top of each other count as one: rounding can leave an outline's
             // last point just past its first, which would make the outline cross itself.
-            if (last && Math.abs(last[0] - x) + Math.abs(last[1] - y) < size * 1e-4 ||
-                i && i === ring.length - 1 && Math.abs(ring[0][0] - x) + Math.abs(ring[0][1] - y) < size * 1e-4) continue;
+            if ((last && Math.abs(last[0] - x) + Math.abs(last[1] - y) < size * 1e-4) ||
+                (i && i === ring.length - 1 && Math.abs(ring[0][0] - x) + Math.abs(ring[0][1] - y) < size * 1e-4)) continue;
             last = ring[i];
             // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
             pts.push({ x: x + size * 1e-7 * Math.sin(pts.length * 12.9898), y: y + size * 1e-7 * Math.sin(pts.length * 78.233) });
@@ -2103,7 +2103,7 @@ function geoidChoices(svgText, attrName, idAttrName, stateAttrName) {
     });
     list.sort(function (a, b) {
         var na = parseFloat(a.value), nb = parseFloat(b.value);
-        return (isNaN(na) || isNaN(nb) || na === nb) ? (a.value < b.value ? -1 : a.value > b.value ? 1 : 0) : na - nb;
+        return (isNaN(na) || isNaN(nb) || na === nb) ? (a.value < b.value ? -1 : (a.value > b.value ? 1 : 0)) : na - nb;
     });
     // If no path has a STATEFP, use the GEOIDs' common two-digit state prefix.
     if (!first && list.length) first = list[0].value.substr(0, 2);
@@ -4861,8 +4861,8 @@ function buildClassedSvg(o) {
             if (!check.ok) throw new Error('the saved file is not a valid PNG (' + check.problem + ').');
             markTime('PNG export');
             exportNote += '\nSaved the PNG (' + check.width + ' x ' + check.height + ' px, ' + Math.round(used.scale * 10) / 10 + '%' +
-                (used.rect ? '' : export_margin > 0 ? ', without the blank margin: Illustrator could not export it (' + lastProblem + ')'
-                    : used.clip ? ', cropped to the artboard: the first export was not a valid PNG' : '') + '): ' + pngFile.fsName;
+                (used.rect ? '' : (export_margin > 0 ? ', without the blank margin: Illustrator could not export it (' + lastProblem + ')'
+                    : (used.clip ? ', cropped to the artboard: the first export was not a valid PNG' : ''))) + '): ' + pngFile.fsName;
         } catch (ePng) {
             exportNote += ePng.canceled ? '\nPNG not saved (canceled).' : '\nCould not save the PNG: ' + ePng.message;
         }
@@ -4873,16 +4873,16 @@ function buildClassedSvg(o) {
         copyNote +
         '\nLabel points: ' + pointMethodText(opts.pointMethod) + (opts.pointMethod === 'weighted' ? ', ' + opts.pointWeight + '%' : '') + '.' +
         (poleReplaced && opts.pointMethod === 'weighted' ? ' ' + poleReplaced + ' shape(s) had no clear line from the medial axis point to the pole of inaccessibility, so the medial axis point was used there.' :
-            poleReplaced && opts.pointMethod === 'medial' ? ' ' + poleReplaced + ' shape(s) had too little room halfway along the medial axis, so the nearest point far enough from the edge was used there.' :
-            poleReplaced && opts.pointMethod === 'midpoint' ? ' ' + poleReplaced + ' midpoint(s) are outside their shape and were left there.' :
-            poleReplaced && opts.pointMethod === 'skeleton' ? ' ' + poleReplaced + ' shape(s) had too little room at the peak of the straight skeleton, so the pole of inaccessibility was used there.' :
-            poleReplaced && opts.pointMethod === 'triangles' ? ' ' + poleReplaced + ' shape(s) had too little room in their largest triangle, so the next largest with enough room was used there.' :
-            poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
-            (opts.pointMethod === 'hybrid' ? 'a point toward the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
+            (poleReplaced && opts.pointMethod === 'medial' ? ' ' + poleReplaced + ' shape(s) had too little room halfway along the medial axis, so the nearest point far enough from the edge was used there.' :
+            (poleReplaced && opts.pointMethod === 'midpoint' ? ' ' + poleReplaced + ' midpoint(s) are outside their shape and were left there.' :
+            (poleReplaced && opts.pointMethod === 'skeleton' ? ' ' + poleReplaced + ' shape(s) had too little room at the peak of the straight skeleton, so the pole of inaccessibility was used there.' :
+            (poleReplaced && opts.pointMethod === 'triangles' ? ' ' + poleReplaced + ' shape(s) had too little room in their largest triangle, so the next largest with enough room was used there.' :
+            (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
+            (opts.pointMethod === 'hybrid' ? 'a point toward the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '')))))) +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their center to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line, so it doesn\'t cover other labels.' :
-            selMoved === 'beside' ? 'beside its district, which is too small to hold it.' : 'within its district so it doesn\'t cover other labels.') : '') +
+            (selMoved === 'beside' ? 'beside its district, which is too small to hold it.' : 'within its district so it doesn\'t cover other labels.')) : '') +
         (hiddenNames.length ? '\n' + hiddenNames.length + ' label(s) hidden (MyCD) because they had no clear spot on their own district: ' + hiddenNames.join(', ') + '.' : '') +
         (unwrapped ? '\n' + unwrapped + ' wrapped label(s) put back on fewer lines, which left more space between labels.' : '') +
         (shrunk ? '\n' + shrunk + (opts.hideLabels ? ' label(s) set smaller to show more of them, the smallest at ' + Math.round(fullPx * smallest * 10) / 10 + ' px in the PNG instead of ' + Math.round(fullPx * 10) / 10 + ' px.' :
@@ -6195,8 +6195,8 @@ function buildClassedSvg(o) {
         var lf = new File(o.outputFolder + '/' + srcBase + '_polylabel-log.txt');
         lf.encoding = 'UTF-8';
         if (lf.open('w')) {
-            lf.write('Polylabel Automate: ' + o.svgPath + '\n' + new Date().toString() + '\n' + runtime + '\n' + contrastLine + '\n' +
-                lines.join('\n') + (stopped ? '\n\nStopped: ' + stopped : '') + '\n\n' + log.join('\n'));
+            lf.write(cleanLog('Polylabel Automate: ' + o.svgPath + '\n' + dateText(new Date()) + '\n' + runtime + '\n' + contrastLine + '\n' +
+                lines.join('\n') + (stopped ? '\n\nStopped: ' + stopped : '') + '\n\n' + log.join('\n')));
             lf.close();
             logNote = '\nFull summaries: ' + lf.fsName;
         }
@@ -6220,13 +6220,62 @@ function buildClassedSvg(o) {
         '\n\n' + ending);
 
     /**
+     * Writes a date and time for the log without the time zone, which hints at a location.
+     *
+     * @param {Date} d - the date
+     * @returns {string} such as "2026-12-23 09:05"
+     */
+    function dateText(d) {
+        /**
+         * Writes a number with at least two digits.
+         *
+         * @param {number} n - the number
+         * @returns {string} such as "05"
+         */
+        function two(n) { return (n < 10 ? '0' : '') + n; }
+        return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+    }
+    /**
+     * Removes personal and system details from the log: folder paths are cut down to the file
+     * name, and the names of the user's account and computer are taken out wherever they appear.
+     *
+     * @param {string} text - the log
+     * @returns {string} the cleaned log
+     */
+    function cleanLog(text) {
+        var home = '', names = [], part = '[^\\\\/:*?"<>|\\r\\n]+', i;
+        try { home = new Folder('~').fsName; } catch (e1) {}
+        try { names.push($.getenv('USERNAME'), $.getenv('USER'), $.getenv('COMPUTERNAME')); } catch (e2) {}
+        if (home) {
+            names.push(home.replace(/[\\\/]+$/, '').replace(/^.*[\\\/]/, ''));
+            // The home folder first, as an account name may contain spaces.
+            text = text.replace(new RegExp(literal(home), 'gi'), 'C:\\home');
+        }
+        // C:\folder\file and \\server\folder\file, then ~/folder/file and /c/folder/file.
+        text = text.replace(new RegExp('[A-Za-z]:[\\\\/](?:' + part + '[\\\\/])*', 'g'), '');
+        text = text.replace(new RegExp('\\\\\\\\(?:' + part + '\\\\)+', 'g'), '');
+        text = text.replace(/(^|[\s("'])(?:~|\/[^\s\/\\:*?"<>|]+)(?:\/[^\s\/\\:*?"<>|]+)*\//gm, '$1');
+        for (i = 0; i < names.length; i++)
+            if (names[i] && names[i].length > 2)
+                text = text.replace(new RegExp('(^|[^A-Za-z0-9])' + literal(names[i]) + '(?![A-Za-z0-9])', 'gi'), '$1[removed]');
+        return text;
+
+        /**
+         * Escapes text so a regular expression matches it exactly.
+         *
+         * @param {string} s - the text
+         * @returns {string} the escaped text
+         */
+        function literal(s) { return s.replace(/[\\^$.*+?()\[\]{}|\/]/g, '\\$&'); }
+    }
+    /**
      * Words a contrast ratio for the log, rounded down so it never reads as better than it is.
      *
      * @param {number} ratio - the ratio
      * @returns {string} such as "8.5:1 (AAA)"
      */
     function ratioText(ratio) {
-        return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : ratio >= 4.5 ? 'AA' : 'below AA') + ')';
+        return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : (ratio >= 4.5 ? 'AA' : 'below AA')) + ')';
     }
     /**
      * Puts the document back as it was before the batch. If it matched its file when the script

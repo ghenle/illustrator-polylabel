@@ -85,7 +85,7 @@ Tick **Automate** and choose an **Output folder** to process every entry in the 
 |---|---|
 | `06.svg`, `06.png` | The whole state (named by `STATEFP`) |
 | `0611.svg`, `0611.png` | One district (named by `GEOID`) |
-| `<source>_polylabel-log.txt` | Total runtime, the W3C contrast result, and a summary of every map |
+| `<source>_polylabel-log.txt` | Total runtime, the W3C contrast result, and a summary of every map. Personal and system details are left out: folder paths are cut to the file name, the names of your account and computer are removed, and the date has no time zone |
 
 Existing files with the same names are replaced.
 

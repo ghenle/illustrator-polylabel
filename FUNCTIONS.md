@@ -428,6 +428,34 @@ An unnamed function that runs as soon as the script loads. Does one interactive 
 
 - **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert)
 
+### `dateText(d)`
+
+*Helper inside the driver.* Writes a date and time for the log without the time zone, which hints at a location.
+
+- `d` (Date): the date
+- **Returns** (string): such as "2026-12-23 09:05"
+
+### `two(n)`
+
+*Helper inside `dateText`.* Writes a number with at least two digits.
+
+- `n` (number): the number
+- **Returns** (string): such as "05"
+
+### `cleanLog(text)`
+
+*Helper inside the driver.* Removes personal and system details from the log: folder paths are cut down to the file name, and the names of the user's account and computer are taken out wherever they appear.
+
+- `text` (string): the log
+- **Returns** (string): the cleaned log
+
+### `literal(s)`
+
+*Helper inside `cleanLog`.* Escapes text so a regular expression matches it exactly.
+
+- `s` (string): the text
+- **Returns** (string): the escaped text
+
 ### `ratioText(ratio)`
 
 *Helper inside the driver.* Words a contrast ratio for the log, rounded down so it never reads as better than it is.
