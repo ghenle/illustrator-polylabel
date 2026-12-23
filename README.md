@@ -134,7 +134,7 @@ Start with Selective. Try another if labels don't sit where you want them:
 |---|---|
 | Labels that look centered, but never at the edge or outside | Selective |
 | The same, but nearer the center in awkward shapes | Hybrid |
-| To choose how far each label sits from its district's center (0%) toward the point farthest from the edges (100%) | Weighted |
+| To choose how far each label sits from its district's center (geographic midpoint, 0%) toward the point farthest from the edges (pole of inaccessibility, 100%) | Weighted |
 | To test where the unaltered midpoint falls (not for finished maps) | Geographic midpoint |
 | Labels as far from their district's edges as possible | Pole of inaccessibility |
 | Labels halfway along long or curved districts | Medial axis |
