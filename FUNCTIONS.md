@@ -297,6 +297,7 @@ Options for resolveLabels, with lengths in SVG units.
 - `minLeader` (number): shortest leader allowed
 - `preferBlank` (boolean): callouts prefer blank areas
 - `blankReach` (number): how many times further to look for a blank area
+- `bounds` (Object, optional): the area labels must stay inside { minX, minY, maxX, maxY }, so the margin is blank (see `labelArea`)
 - `passes` (number, optional): most passes to try
 
 ### Type: `LabelRecord`
@@ -380,6 +381,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `exportSvg` (boolean): save the SVG
 - `exportPng` (boolean): save the PNG
 - `fontScale` (number): what the label font size is multiplied by: 1, or `mycd_font_scale` with MyCD ticked
+- `canvas` (Object or null): with MyCD ticked, the shape { width, height } the exported files are expanded to; otherwise null
 - `pngMaxWidth` (number): the PNG's maximum width in pixels
 - `pngMaxHeight` (number): the PNG's maximum height in pixels
 - `automated` (boolean, optional): set by the driver: no dialogs or alerts
@@ -1160,7 +1162,7 @@ Tests whether a box crosses any edge of a shape. No code calls it at present.
 
 ### `resolveLabels(items, o)`
 
-Places every label so that none overlap. It runs several passes in different orders and keeps the one with the fewest labels off their district, then the fewest crossing leaders, then the least movement.
+Places every label so that none overlap. It runs several passes in different orders and keeps the one with the fewest crossing leaders, then the fewest labels off their district, then the least movement. If keeping labels out of the margin leaves one with no clear spot, they are placed again without that limit.
 
 - `items` (LabelItem[]): the labels to place
 - `o` (PlacementOptions): the options
@@ -1182,9 +1184,19 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `order` (number[]): label indexes in the order to place them
 - **Returns** (Placement[]): one position per label
 
+### `inBounds(cx, cy, hw, hh)`
+
+*Helper inside `resolveLabelsOnce`.* Tests whether a box is inside the area for labels (o.bounds), if there is one.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- **Returns** (boolean): true if it is
+
 ### `clear(cx, cy, hw, hh)`
 
-*Helper inside `resolveLabelsOnce`.* Tests whether a box is clear of every placed label, obstacle and leader.
+*Helper inside `resolveLabelsOnce`.* Tests whether a box is inside the area for labels and clear of every placed label, obstacle and leader.
 
 - `cx` (number): box center x
 - `cy` (number): box center y
@@ -1418,6 +1430,33 @@ Finds the area an exported file shows: everything drawn, plus the same blank mar
 - `box` (Object): the map's bounds: { minX, minY, maxX, maxY }
 - `boxes` (Box[]): the boxes of everything else drawn, in the same units
 - `margin` (number): the margin's width, as a share of the drawing's longer side
+- **Returns** (Object): the area: { minX, minY, maxX, maxY }
+
+### `expandToShape(f, size)`
+
+Widens or heightens an area around its center until it has a given shape.
+
+- `f` (Object): the area: { minX, minY, maxX, maxY }
+- `size` (Object): the shape wanted: { width, height }, in any unit
+- **Returns** (Object): the area, as large as before or larger
+
+### `labelArea(box, margin, canvas)`
+
+Works out where labels may go: inside the map's outer edges or, when the canvas is expanded (MyCD), anywhere on it outside its margin.
+
+- `box` (Object): the map's bounds: { minX, minY, maxX, maxY }
+- `margin` (number): the blank margin, as a share of the map's longer side
+- `canvas` (Object or null): the canvas's shape { width, height }, or null if not expanded
+- **Returns** (Object): the area for labels: { minX, minY, maxX, maxY }
+
+### `exportFrame(box, boxes, margin, canvas)`
+
+Works out the area an exported file shows: everything drawn plus the blank margin and, when the canvas is expanded (MyCD), extra empty space that gives it the canvas's shape.
+
+- `box` (Object): the map's bounds: { minX, minY, maxX, maxY }
+- `boxes` (Box[]): everything else drawn
+- `margin` (number): the blank margin, as a share of the drawing's longer side
+- `canvas` (Object or null): the canvas's shape { width, height }, or null if not expanded
 - **Returns** (Object): the area: { minX, minY, maxX, maxY }
 
 ### `buildClassedSvg(o)`
@@ -1676,6 +1715,13 @@ Converts bounds from Illustrator into a box in SVG units.
 
 - `r` (number[]): the bounds in points: [left, top, right, bottom]
 - **Returns** (Box): the box
+
+### `asBox(f)`
+
+Converts an area to a box given by its center and half sizes.
+
+- `f` (Object): the area: { minX, minY, maxX, maxY }
+- **Returns** (Box): the box: { x, y, hw, hh }
 
 ### `areaRect(f)`
 

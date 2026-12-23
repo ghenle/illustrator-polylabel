@@ -19,7 +19,7 @@ Each run goes through these steps:
 5. **Color the map.** Each path on screen is matched to its shape in the file by its bounds, then given the default or selected colors.
 6. **Find the label points.** Each shape's label point is found with the [method](#starting-point) chosen in the setup screen. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
-8. **Resolve overlaps.** The script tries several placement orders and keeps the one with the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
+8. **Resolve overlaps.** The script tries several placement orders and keeps the best: no leader lines crossing a label if possible, then the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
 9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
 10. **Save the files.** The SVG is built directly from the source shapes. The PNG is exported by Illustrator from the finished map. Both get a blank margin on every side.
 
@@ -96,9 +96,9 @@ When the batch ends, even if it stopped early, the script puts the document back
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
-Tick **MyCD** for a small PNG with larger labels. It sets the maximum to 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The larger labels appear in the document and the SVG too. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
+Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
 
-Every SVG and PNG has a blank margin around the outermost edge of the drawing: 5% of its longer side, the same width on all four sides. Labels and leader lines outside the map count as part of the drawing. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
+Every SVG and PNG has a blank margin around the outermost edge of the map: 5% of its longer side, the same width on all four sides. Labels stay out of the margin. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
 ## SVG input
 
@@ -208,6 +208,7 @@ If changing the weight seems to make no difference, check that:
 
 ### Rules that always apply
 
+- Labels stay out of the blank margin around the map. The only exception is a map where a label would otherwise have no clear spot.
 - Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
 - A label moved so that its center is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
 - Labels do not cover the dot that marks a selected district inside a range, or any leader line, except in the last-resort case below (step 5).
@@ -216,8 +217,8 @@ If changing the weight seems to make no difference, check that:
 
 The script tries several placement orders and keeps the best result, judged in this order:
 
-1. Most labels on their own district, so the fewest leader lines
-2. Fewest leader lines crossing a label
+1. Fewest leader lines crossing a label
+2. Most labels on their own district, so the fewest leader lines
 3. Least total movement
 
 The selected label is placed first, then labels from the smallest district to the largest. Labels that end up off their district are placed earlier in the next attempt. Afterward, the script tries to bring any label with a leader back onto its district by shifting neighbors within theirs.
@@ -276,10 +277,10 @@ You can use the script without changing any of these. They are in the **Settings
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |
 | `leader_text_gap` | `0.1` | Gap between text and leader, as a fraction of the font size |
 | `leader_min_length` | `0.5` | Shortest visible leader, as a fraction of the font size |
-| `export_margin` | `0.05` | Blank margin on every side of the SVG and PNG, as a fraction of the drawing's longer side. `0` = none |
+| `export_margin` | `0.05` | Blank margin on every side of the SVG and PNG, as a fraction of the map's longer side. `0` = none |
 | `png_max_width`, `png_max_height` | `2400`, `2400` | Starting values for the PNG's maximum width and height in pixels, margin included |
 | `mycd` | `false` | Whether MyCD starts ticked |
-| `mycd_png_max_width`, `mycd_png_max_height` | `308`, `264` | The PNG's maximum width and height in pixels with MyCD |
+| `mycd_png_max_width`, `mycd_png_max_height` | `308`, `264` | The PNG's exact width and height in pixels with MyCD |
 | `mycd_font_scale` | `2` | What MyCD multiplies the label font size by |
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
 

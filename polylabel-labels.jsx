@@ -153,7 +153,8 @@ var export_margin = 0.05;                  // blank margin on every side of the 
 var png_max_width = 2400;
 var png_max_height = 2400;
 // (setup screen) MyCD: a small PNG with larger labels. When it is ticked, these replace the
-// maximum width and height above, and the label size is multiplied by mycd_font_scale.
+// maximum width and height above, empty canvas is added around the map so the PNG is exactly
+// this size, and the label size is multiplied by mycd_font_scale.
 var mycd = false;
 var mycd_png_max_width = 308;
 var mycd_png_max_height = 264;
@@ -1419,6 +1420,8 @@ function shapeTriangles(rings) {
  * @property {number} minLeader - shortest leader allowed
  * @property {boolean} preferBlank - callouts prefer blank areas
  * @property {number} blankReach - how many times further to look for a blank area
+ * @property {Object} [bounds] - the area labels must stay inside { minX, minY, maxX, maxY }, so
+ *   the margin is blank (see labelArea)
  * @property {number} [passes=8] - most passes to try
  */
 
@@ -1510,6 +1513,8 @@ function shapeTriangles(rings) {
  * @property {boolean} exportPng - save the PNG
  * @property {number} fontScale - what the label font size is multiplied by: 1, or
  *   mycd_font_scale with MyCD ticked
+ * @property {Object|null} canvas - with MyCD ticked, the shape { width, height } the exported
+ *   files are expanded to; otherwise null
  * @property {number} pngMaxWidth - the PNG's maximum width in pixels
  * @property {number} pngMaxHeight - the PNG's maximum height in pixels
  * @property {boolean} [automated] - set by the driver: no dialogs or alerts
@@ -2637,7 +2642,7 @@ function rectTouchesRings(cx, cy, hw, hh, rings) {
 
 /**
  * Places every label so that none overlap. It runs several passes in different orders and
- * keeps the one with the fewest labels off their district, then the fewest crossing leaders,
+ * keeps the one with the fewest crossing leaders, then the fewest labels off their district,
  * then the least movement.
  *
  * Place labels so no two overlap.
@@ -2665,8 +2670,12 @@ function rectTouchesRings(cx, cy, hw, hh, rings) {
  * tried. After each pass, every label that ended up off its path (with a leader)
  * is promoted to be placed earlier next time, where it can claim room on its own
  * path while its neighbors, which have room to spare, shift within theirs. The
- * best pass wins, scored by: fewest labels off their path, then fewest leaders
- * crossing a label, then the least total movement. o.passes caps the passes (8).
+ * best pass wins, scored by: fewest leaders crossing a label, then fewest labels
+ * off their path, then the least total movement. o.passes caps the passes (8).
+ *
+ * With o.bounds, every label stays inside that area, out of the margin. If that leaves a label with
+ * no clear spot at all, the labels are placed again without that limit, because labels never
+ * overlap.
  *
  * @param {LabelItem[]} items - the labels to place
  * @param {PlacementOptions} o - the options
@@ -2690,11 +2699,11 @@ function resolveLabels(items, o) {
             if (res[i].crossing) cross++;
             moved += Math.sqrt(Math.pow(res[i].x - items[i].x, 2) + Math.pow(res[i].y - items[i].y, 2));
         }
-        var score = [off, cross, moved];
+        var score = [cross, off, moved];
         if (!bestScore || score[0] < bestScore[0] || (score[0] === bestScore[0] &&
             (score[1] < bestScore[1] || (score[1] === bestScore[1] && score[2] < bestScore[2] - 1e-9)))) {
             best = res; bestScore = score; stale = 0;
-        } else if (++stale >= 2) break;
+        } else if (++stale >= 2 && bestScore[0] === 0) break;
         if (off === 0) break;
         // Promote the labels that ended up off their path (most recent pass first).
         var promoted = false;
@@ -2704,6 +2713,14 @@ function resolveLabels(items, o) {
             }
         }
         if (!promoted) break;
+    }
+    if (o.bounds) {
+        var stuck = false, free = {}, key;
+        for (i = 0; i < best.length; i++) if (best[i].where === 'unresolved') stuck = true;
+        if (stuck) {
+            for (key in o) if (key !== 'bounds') free[key] = o[key];
+            return resolveLabels(items, free);
+        }
     }
     return best;
 }
@@ -2742,7 +2759,21 @@ function resolveLabelsOnce(items, o, order) {
     }
 
     /**
-     * Tests whether a box is clear of every placed label, obstacle and leader.
+     * Tests whether a box is inside the area for labels (o.bounds), if there is one.
+     *
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if it is
+     */
+    function inBounds(cx, cy, hw, hh) {
+        var b = o.bounds;
+        return !b || (cx - hw >= b.minX && cx + hw <= b.maxX && cy - hh >= b.minY && cy + hh <= b.maxY);
+    }
+    /**
+     * Tests whether a box is inside the area for labels and clear of every placed label,
+     * obstacle and leader.
      *
      * @param {number} cx - box center x
      * @param {number} cy - box center y
@@ -2752,6 +2783,7 @@ function resolveLabelsOnce(items, o, order) {
      */
     function clear(cx, cy, hw, hh) {
         var k;
+        if (!inBounds(cx, cy, hw, hh)) return false;
         for (k = 0; k < placed.length; k++) {
             var p = placed[k];
             if (Math.abs(cx - p.x) < hw + p.hw + gap && Math.abs(cy - p.y) < hh + p.hh + gap) return false;
@@ -3186,6 +3218,7 @@ function resolveLabelsOnce(items, o, order) {
      */
     function clearExcept(x, cx, cy, hw, hh) {
         var k;
+        if (!inBounds(cx, cy, hw, hh)) return false;
         for (k = 0; k < placed.length; k++) {
             var p = placed[k];
             if (p.idx === x) continue;
@@ -3348,7 +3381,7 @@ function resolveLabelsOnce(items, o, order) {
     function tryRepair(x) {
         var it = items[x], hw = it.w / 2, hh = it.h / 2, spots = pathSpots(it);
         for (var s = 0; s < spots.length; s++) {
-            var cx = spots[s][0], cy = spots[s][1], blockers = [], ok = true, k;
+            var cx = spots[s][0], cy = spots[s][1], blockers = [], ok = inBounds(cx, cy, hw, hh), k;
             for (k = 0; k < placed.length && ok; k++) {
                 var p = placed[k];
                 if (p.idx === x) continue;
@@ -3439,6 +3472,54 @@ function marginFrame(box, boxes, margin) {
     return { minX: f.minX - m, minY: f.minY - m, maxX: f.maxX + m, maxY: f.maxY + m };
 }
 
+/**
+ * Widens or heightens an area around its center until it has a given shape.
+ *
+ * @param {Object} f - the area: { minX, minY, maxX, maxY }
+ * @param {Object} size - the shape wanted: { width, height }, in any unit
+ * @returns {Object} the area, as large as before or larger
+ */
+function expandToShape(f, size) {
+    var w = f.maxX - f.minX, h = f.maxY - f.minY, ratio = size.width / size.height;
+    var dx = Math.max(0, h * ratio - w) / 2, dy = Math.max(0, w / ratio - h) / 2;
+    return { minX: f.minX - dx, minY: f.minY - dy, maxX: f.maxX + dx, maxY: f.maxY + dy };
+}
+
+/**
+ * Works out where labels may go: inside the map's outer edges or, when the canvas is expanded
+ * (MyCD), anywhere on it outside its margin.
+ *
+ * @param {Object} box - the map's bounds: { minX, minY, maxX, maxY }
+ * @param {number} margin - the blank margin, as a share of the map's longer side
+ * @param {Object|null} canvas - the canvas's shape { width, height }, or null if not expanded
+ * @returns {Object} the area for labels: { minX, minY, maxX, maxY }
+ */
+function labelArea(box, margin, canvas) {
+    if (!canvas) return box;
+    var f = expandToShape(marginFrame(box, [], margin), canvas);
+    var m = margin * Math.max(box.maxX - box.minX, box.maxY - box.minY);
+    return { minX: f.minX + m, minY: f.minY + m, maxX: f.maxX - m, maxY: f.maxY - m };
+}
+
+/**
+ * Works out the area an exported file shows: everything drawn plus the blank margin and, when
+ * the canvas is expanded (MyCD), extra empty space that gives it the canvas's shape.
+ *
+ * @param {Object} box - the map's bounds: { minX, minY, maxX, maxY }
+ * @param {Box[]} boxes - everything else drawn
+ * @param {number} margin - the blank margin, as a share of the drawing's longer side
+ * @param {Object|null} canvas - the canvas's shape { width, height }, or null if not expanded
+ * @returns {Object} the area: { minX, minY, maxX, maxY }
+ */
+function exportFrame(box, boxes, margin, canvas) {
+    if (!canvas) return marginFrame(box, boxes, margin);
+    var area = labelArea(box, margin, canvas), all = marginFrame(box, boxes, 0);
+    // Border lines reach slightly past the map's edges; they don't make the canvas larger.
+    var slack = 0.01 * Math.max(box.maxX - box.minX, box.maxY - box.minY);
+    var fits = all.minX >= area.minX - slack && all.maxX <= area.maxX + slack &&
+        all.minY >= area.minY - slack && all.maxY <= area.maxY + slack;
+    return expandToShape(marginFrame(fits ? box : all, [], margin), canvas);
+}
 /**
  * Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole
  * dots, styled only through classes. Its size is in points, the same as the map in
@@ -4002,11 +4083,14 @@ function buildClassedSvg(o) {
                 rings: rec.rings, area: ringsArea(rec.rings), fixed: rec.fixed, callout: !!rec.callout,
                 alts: rec.alts, alt: rec.alt || 0 });
         }
-        var diag = Math.sqrt(Math.pow(sb.maxX - sb.minX, 2) + Math.pow(sb.maxY - sb.minY, 2));
+        var area = labelArea(sb, export_margin, opts.canvas);
+        var diag = Math.sqrt(Math.pow(area.maxX - area.minX, 2) + Math.pow(area.maxY - area.minY, 2));
         var spots = resolveLabels(items, { gap: label_gap * opts.fontSize / scale, maxR: diag, vertical: horizontal_preference,
             // the callout dot: no label may cover it
             obstacles: marker ? [{ x: marker.x, y: marker.y, hw: marker.r, hh: marker.r }] : null,
             shrink: label_shrink_max,
+            // labels stay out of the margin
+            bounds: area,
             // shortest leader, from the label's frame to its end: the text gap plus a visible line
             minLeader: (leader_text_gap + leader_min_length) * opts.fontSize / scale,
             // callouts prefer blank areas off the filled districts
@@ -4102,7 +4186,7 @@ function buildClassedSvg(o) {
             // Never write over the source SVG itself.
             if (outFile.fsName.toLowerCase() === srcFile.fsName.toLowerCase()) outFile = new File(outDir + '/' + svgName + '_labeled.svg');
             var svgOut = buildClassedSvg({
-                box: sb, frame: marginFrame(sb, drawnBoxes, export_margin), scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
+                box: sb, frame: exportFrame(sb, drawnBoxes, export_margin, opts.canvas), scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
                 css: {
                     defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
                     selFill: hexColor(selected_path_fill), selStroke: hexColor(selected_path_stroke_color), selWidth: style.sel.width,
@@ -4156,8 +4240,8 @@ function buildClassedSvg(o) {
             // The document's bounds take in any other art, such as a legend.
             var bare = marginFrame(sb, drawnBoxes.concat([boxFromAI(doc.visibleBounds)]), 0);
             var attempts = [{ scale: scaleToFit(areaRect(bare)), clip: false }, { scale: Math.min(100, scaleToFit(activeBoard().artboardRect)), clip: true }];
-            if (export_margin > 0) {
-                var framed = areaRect(marginFrame(bare, [], export_margin));
+            if (export_margin > 0 || opts.canvas) {
+                var framed = areaRect(opts.canvas ? exportFrame(sb, [asBox(bare)], export_margin, opts.canvas) : marginFrame(bare, [], export_margin));
                 attempts.unshift({ scale: scaleToFit(framed), clip: true, rect: framed });
             }
             var png = null, used = null, lastProblem = '';
@@ -4171,11 +4255,14 @@ function buildClassedSvg(o) {
                 po24.verticalScale = attempts[at].scale;
                 try { exportPng(tmp, po24, attempts[at].rect); } catch (eX) { lastProblem = eX.message; continue; }
                 var info = pngInfo(tmp);
-                // Illustrator may round a size up by a pixel: export once more, very slightly smaller.
+                // Illustrator may round a size up or down by a pixel. Too large: export again very
+                // slightly smaller. An expanded canvas that comes out too small: very slightly larger.
                 var over = info.ok ? Math.max(info.width / opts.pngMaxWidth, info.height / opts.pngMaxHeight) : 0;
-                if (over > 1 && !attempts[at].trimmed) {
-                    attempts[at].trimmed = true;
-                    attempts[at].scale *= 0.9995 / over;
+                var under = info.ok && opts.canvas && attempts[at].rect && !attempts[at].trims &&
+                    (info.width < opts.pngMaxWidth || info.height < opts.pngMaxHeight);
+                if ((over > 1 || under) && (attempts[at].trims || 0) < 2) {
+                    attempts[at].trims = (attempts[at].trims || 0) + 1;
+                    attempts[at].scale *= over <= 1 ? 1.001 : (attempts[at].trims === 1 ? 0.999 : 0.9995 / over);
                     try { tmp.remove(); } catch (eT) {}
                     at--;
                     continue;
@@ -4575,6 +4662,13 @@ function buildClassedSvg(o) {
         var a = fromAI(r[0], r[1]), b = fromAI(r[2], r[3]);
         return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, hw: Math.abs(b[0] - a[0]) / 2, hh: Math.abs(b[1] - a[1]) / 2 };
     }
+    /**
+     * Converts an area to a box given by its center and half sizes.
+     *
+     * @param {Object} f - the area: { minX, minY, maxX, maxY }
+     * @returns {Box} the box: { x, y, hw, hh }
+     */
+    function asBox(f) { return { x: (f.minX + f.maxX) / 2, y: (f.minY + f.maxY) / 2, hw: (f.maxX - f.minX) / 2, hh: (f.maxY - f.minY) / 2 }; }
     /**
      * Converts an area from SVG units to Illustrator's form.
      *
@@ -5234,8 +5328,8 @@ function buildClassedSvg(o) {
         var cdRow = pf.add('group');
         var cdBox = cdRow.add('checkbox', undefined, 'MyCD');
         cdBox.value = mycd;
-        cdBox.helpTip = 'Sets the PNG maximum above and multiplies the label font size, typed or auto. The larger labels appear in the document and the SVG too.';
-        cdRow.add('statictext', undefined, 'Small PNG, at most ' + mycd_png_max_width + ' x ' + mycd_png_max_height + ' px, with labels ' + mycd_font_scale + ' times the size');
+        cdBox.helpTip = 'Sets the PNG size above, fills any unused space with empty canvas, and multiplies the label font size, typed or auto. The larger labels appear in the document and the SVG too.';
+        cdRow.add('statictext', undefined, 'Small PNG, exactly ' + mycd_png_max_width + ' x ' + mycd_png_max_height + ' px, with labels ' + mycd_font_scale + ' times the size');
         var plainWide = pngWide.text, plainHigh = pngHigh.text, cdWas = false;   // the sizes to go back to
         var orow = pf.add('group');
         orow.add('statictext', undefined, 'Output folder:');
@@ -5331,6 +5425,7 @@ function buildClassedSvg(o) {
                 // 'auto' or a number; resolved once the map's size is known.
                 fontSize: autoOr(size.text),
                 fontScale: cdBox.value ? mycd_font_scale : 1,
+                canvas: cdBox.value ? { width: mycd_png_max_width, height: mycd_png_max_height } : null,
                 trimZeros1: trim1.value,
                 trimZeros2: trim2.value,
                 wrap: wrap.value,
