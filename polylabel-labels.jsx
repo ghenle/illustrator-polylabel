@@ -159,6 +159,11 @@ var mycd = false;
 var mycd_png_max_width = 308;
 var mycd_png_max_height = 264;
 var mycd_font_scale = 2;
+// MyCD draws no leader lines, which would be too thin to see. The selected label is always
+// shown. Another label is hidden, smallest districts first, if there is no clear spot where at
+// least this share of it is on its own district (0.5 = half).
+var mycd_min_on_district = 0.5;
+var mycd_min_on_range = 0.3;               // the same for a range label that has no spot at that share
 var png_transparent = true;                // true = transparent background, false = white
 var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
 var automate = false;                      // (setup screen) make and save a map for every entry in the district list
@@ -1400,7 +1405,8 @@ function shapeTriangles(rings) {
  * @property {number} x - center x
  * @property {number} y - center y
  * @property {string} where - 'pole' (on its label point), 'inside' (wholly inside its shape),
- *   'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot)
+ *   'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot). With
+ *   MyCD also 'beside' (the selected label next to its district) or 'hidden'
  * @property {Segment|null} leader - its leader line
  * @property {number} [scale] - size to use, 1 = full size
  * @property {number} [alt] - index of the wrapping to use
@@ -1422,6 +1428,9 @@ function shapeTriangles(rings) {
  * @property {number} blankReach - how many times further to look for a blank area
  * @property {Object} [bounds] - the area labels must stay inside { minX, minY, maxX, maxY }, so
  *   the margin is blank (see labelArea)
+ * @property {number} [minOnDistrict] - for placeWithoutLeaders: the least share of a label that
+ *   must be on its own district (0.5 = half)
+ * @property {number} [minOnRange] - the same for a range label that has no spot at that share
  * @property {number} [passes=8] - most passes to try
  */
 
@@ -1513,6 +1522,8 @@ function shapeTriangles(rings) {
  * @property {boolean} exportPng - save the PNG
  * @property {number} fontScale - what the label font size is multiplied by: 1, or
  *   mycd_font_scale with MyCD ticked
+ * @property {boolean} hideLabels - with MyCD ticked: no leader lines, and labels without a
+ *   clear spot on their own district are hidden
  * @property {Object|null} canvas - with MyCD ticked, the shape { width, height } the exported
  *   files are expanded to; otherwise null
  * @property {number} pngMaxWidth - the PNG's maximum width in pixels
@@ -3414,6 +3425,357 @@ function resolveLabelsOnce(items, o, order) {
     }
 }
 
+/**
+ * Places labels without leader lines, for small maps (MyCD). The selected label is always
+ * shown. Every other label must sit on its own district, or it is hidden.
+ *
+ * - The selected label goes inside its district if it fits there. If it covers no more than
+ *   half of a district it doesn't fit, it stays on its label point. Otherwise it goes right
+ *   beside the district, or beside the dot that marks it, in a blank area if one is near.
+ * - The others are placed from the largest district to the smallest, so where labels compete
+ *   for space, the smallest districts lose theirs first. A label needs a spot where at least
+ *   o.minOnDistrict of it is on its own district, clear of other labels and of the selected
+ *   district. A range label with no such spot may use one with o.minOnRange of it on the range.
+ * - A label left out gets a second chance: up to three neighbors may shift within their own
+ *   districts to make room for it.
+ *
+ * @param {LabelItem[]} items - the labels to place
+ * @param {PlacementOptions} o - the options
+ * @returns {Placement[]} one position per label, in the same order; where is 'hidden' for a
+ *   label to leave out, and 'beside' for a selected label next to its district
+ */
+function placeWithoutLeaders(items, o) {
+    var gap = o.gap || 0, vw = Math.max(1, o.vertical || 1), placed = [], out = [], sel = null, order = [], i;
+    for (i = 0; i < items.length; i++) { out.push({ x: items[i].x, y: items[i].y, where: 'hidden', leader: null }); order.push(i); }
+    order.sort(function (a, b) {
+        if (!!items[a].fixed !== !!items[b].fixed) return items[a].fixed ? -1 : 1;
+        return ((items[b].area || 0) - (items[a].area || 0)) || (a - b);
+    });
+    for (i = 0; i < items.length; i++) items[i].least = o.minOnDistrict;
+    for (i = 0; i < order.length; i++) {
+        var spot;
+        if (items[order[i]].fixed) { sel = items[order[i]]; spot = placeSelected(sel); }
+        else spot = findSpot(items[order[i]], placed);
+        if (spot) put(order[i], spot);
+    }
+    for (var round = 0, again = true; round < 3 && again; round++) {
+        again = false;
+        for (i = 0; i < order.length; i++) {
+            var left = items[order[i]];
+            if (out[order[i]].where !== 'hidden') continue;
+            if (makeRoom(order[i])) { again = true; continue; }
+            if (!left.range || !o.minOnRange || left.least === o.minOnRange) continue;
+            left.least = o.minOnRange;
+            left.seen = null;
+            if (makeRoom(order[i])) again = true;
+        }
+    }
+    return out;
+
+    /**
+     * Records a label's position.
+     *
+     * @param {number} idx - the label's index
+     * @param {Object} s - its spot, from findSpot or placeSelected
+     */
+    function put(idx, s) {
+        out[idx] = { x: s.x, y: s.y, where: s.where, leader: null };
+        if (s.alt !== undefined) out[idx].alt = s.alt;
+        placed.push({ x: s.x, y: s.y, hw: s.hw, hh: s.hh, idx: idx });
+    }
+    /**
+     * Tests whether a box is inside the area for labels.
+     *
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if it is
+     */
+    function within(cx, cy, hw, hh) {
+        var b = o.bounds;
+        return !b || (cx - hw >= b.minX && cx + hw <= b.maxX && cy - hh >= b.minY && cy + hh <= b.maxY);
+    }
+    /**
+     * Lists the labels and obstacles that a box would overlap.
+     *
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {Box[]} boxes - the boxes to test
+     * @returns {Box[]} the ones it overlaps
+     */
+    function overlapping(cx, cy, hw, hh, boxes) {
+        var r = [];
+        for (var k = 0; k < boxes.length; k++) {
+            var q = boxes[k];
+            if (Math.abs(cx - q.x) < hw + q.hw + gap && Math.abs(cy - q.y) < hh + q.hh + gap) r.push(q);
+        }
+        return r;
+    }
+    /**
+     * Tests whether enough of a box is on a district.
+     *
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {Rings} rings - the district's outlines
+     * @param {number} least - the share needed, 0 to 1
+     * @returns {boolean} true if at least that share is
+     */
+    function enoughOn(cx, cy, hw, hh, rings, least) {
+        var n = 0, need = least * 45, left = 45;   // 9 x 5 test points
+        for (var a = -4; a <= 4; a++) for (var b = -2; b <= 2; b++) {
+            if (insideRings(cx + hw * a / 4.5, cy + hh * b / 2.5, rings)) n++;
+            left--;
+            if (n >= need) return true;
+            if (n + left < need) return false;
+        }
+        return n >= need;
+    }
+    /**
+     * Gets a label's versions, fewest lines first.
+     *
+     * @param {LabelItem} it - the label
+     * @returns {LabelVersion[]} its versions, or just its size
+     */
+    function versions(it) { return it.alts && it.alts.length ? it.alts : [{ w: it.w, h: it.h }]; }
+    /**
+     * Lists spots on a label's district, nearest its label point first, preferring sideways
+     * moves. Worked out once.
+     *
+     * @param {LabelItem} it - the label
+     * @returns {Array.<number[]>} spots as [x, y, weighted squared distance]
+     */
+    function districtSpots(it) {
+        if (it.grid) return it.grid;
+        var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, r, q, pts = [[it.x, it.y, -1]];
+        for (r = 0; r < it.rings.length; r++) for (q = 0; q < it.rings[r].length; q++) {
+            var v = it.rings[r][q];
+            x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); y0 = Math.min(y0, v[1]); y1 = Math.max(y1, v[1]);
+        }
+        var st = Math.max(it.h / 6, Math.max(x1 - x0, y1 - y0) / 30);
+        for (var cx = x0; cx <= x1; cx += st) for (var cy = y0; cy <= y1; cy += st) {
+            if (!insideRings(cx, cy, it.rings)) continue;
+            var dx = cx - it.x, dy = (cy - it.y) * vw;
+            pts.push([cx, cy, dx * dx + dy * dy]);
+        }
+        pts.sort(function (a, b) { return a[2] - b[2]; });
+        return (it.grid = pts);
+    }
+    /**
+     * Tests whether a label may sit at a spot, apart from the other labels: inside the area for
+     * labels, enough of it on its own district, and clear of the dot and the selected district.
+     *
+     * @param {LabelItem} it - the label
+     * @param {number} cx - spot x
+     * @param {number} cy - spot y
+     * @param {number} hw - half the label's width
+     * @param {number} hh - half its height
+     * @returns {boolean} true if it may
+     */
+    function allowed(it, cx, cy, hw, hh) {
+        if (!within(cx, cy, hw, hh) || (o.obstacles && overlapping(cx, cy, hw, hh, o.obstacles).length)) return false;
+        if (!enoughOn(cx, cy, hw, hh, it.rings, it.least)) return false;
+        return !sel || sel === it || sel.callout || !rectTouchesRings(cx, cy, hw, hh, sel.rings);
+    }
+    /**
+     * Gets one of a label's spots. The first is its label point, so the full list is only worked
+     * out for labels that have to move.
+     *
+     * @param {LabelItem} it - the label
+     * @param {number} s - the spot's index
+     * @returns {number[]|undefined} [x, y, ...], or undefined past the last spot
+     */
+    function spotAt(it, s) { return s === 0 ? [it.x, it.y] : districtSpots(it)[s]; }
+    /**
+     * Remembers what is known about one of a label's spots, because the same spots are tried
+     * many times while neighbors are moved.
+     *
+     * @param {LabelItem} it - the label
+     * @param {number} v - the version's index
+     * @param {number} s - the spot's index in districtSpots
+     * @returns {Object} { ok: may the label sit here, fits: is it wholly on its district }; fits is
+     *   filled in by fitsAt
+     */
+    function known(it, v, s) {
+        if (!it.seen) it.seen = {};
+        var key = v + ':' + s;
+        if (!it.seen[key]) {
+            var p = spotAt(it, s), q = versions(it)[v];
+            it.seen[key] = { ok: allowed(it, p[0], p[1], q.w / 2, q.h / 2) };
+        }
+        return it.seen[key];
+    }
+    /**
+     * Tests whether a label fits wholly on its district at one of its spots.
+     *
+     * @param {LabelItem} it - the label
+     * @param {number} v - the version's index
+     * @param {number} s - the spot's index in districtSpots
+     * @returns {boolean} true if it fits
+     */
+    function fitsAt(it, v, s) {
+        var k = known(it, v, s), p = spotAt(it, s), q = versions(it)[v];
+        if (k.fits === undefined) k.fits = rectFits(p[0], p[1], q.w / 2, q.h / 2, it.rings);
+        return k.fits;
+    }
+    /**
+     * Finds a label's best spot on its own district: its label point, then the nearest spot
+     * where it fits, then the nearest where enough of it is on the district.
+     *
+     * @param {LabelItem} it - the label
+     * @param {Box[]} boxes - the labels to keep clear of
+     * @returns {Object|null} { x, y, hw, hh, where, alt }, or null if there is none
+     */
+    function findSpot(it, boxes) {
+        var vs = versions(it), p;
+        for (var v = 0; v < vs.length; v++) {
+            var hw = vs[v].w / 2, hh = vs[v].h / 2, partly = null;
+            for (var s = 0; (p = spotAt(it, s)); s++) {
+                var cx = p[0], cy = p[1];
+                if (overlapping(cx, cy, hw, hh, boxes).length || !known(it, v, s).ok) continue;
+                var r = { x: cx, y: cy, hw: hw, hh: hh, where: s === 0 ? 'pole' : 'boundary' };
+                if (it.alts) r.alt = v;
+                if (s === 0) return r;
+                if (fitsAt(it, v, s)) { r.where = 'inside'; return r; }
+                if (!partly) partly = r;
+            }
+            if (partly) return partly;
+        }
+        return null;
+    }
+    /**
+     * Tries to show a hidden label by moving up to three neighbors within their own districts.
+     *
+     * @param {number} idx - the hidden label's index
+     * @returns {boolean} true if it worked
+     */
+    function makeRoom(idx) {
+        var it = items[idx], spots = districtSpots(it), vs = versions(it), limit = Math.min(spots.length, 60);
+        for (var v = 0; v < vs.length; v++) for (var s = 0; s < limit; s++) {
+            var hw = vs[v].w / 2, hh = vs[v].h / 2, cx = spots[s][0], cy = spots[s][1];
+            var hit = overlapping(cx, cy, hw, hh, placed), k, ok = hit.length <= 3;
+            for (k = 0; k < hit.length && ok; k++) if (items[hit[k].idx].fixed) ok = false;
+            if (!ok || !known(it, v, s).ok) continue;
+            // Lift the neighbors, set this label down, then find each neighbor a new spot.
+            var boxes = [], moves = [];
+            for (k = 0; k < placed.length; k++) {
+                var lifted = false;
+                for (var h = 0; h < hit.length; h++) if (hit[h] === placed[k]) lifted = true;
+                if (!lifted) boxes.push(placed[k]);
+            }
+            boxes.push({ x: cx, y: cy, hw: hw, hh: hh, idx: idx });
+            for (k = 0; k < hit.length && ok; k++) {
+                var m = findSpot(items[hit[k].idx], boxes);
+                if (m) { m.idx = hit[k].idx; moves.push(m); boxes.push(m); } else ok = false;
+            }
+            if (!ok) continue;
+            var me = { x: cx, y: cy, hw: hw, hh: hh, where: s === 0 ? 'pole' : (fitsAt(it, v, s) ? 'inside' : 'boundary') };
+            if (it.alts) me.alt = v;
+            var keep = [];
+            for (k = 0; k < boxes.length; k++) {
+                var mine = boxes[k].idx === idx;
+                for (h = 0; h < moves.length; h++) if (boxes[k] === moves[h]) mine = true;
+                if (!mine) keep.push(boxes[k]);
+            }
+            placed = keep;
+            put(idx, me);
+            for (h = 0; h < moves.length; h++) put(moves[h].idx, moves[h]);
+            return true;
+        }
+        return false;
+    }
+    /**
+     * Finds the selected label's spot. It is always given one.
+     *
+     * @param {LabelItem} it - the selected label
+     * @returns {Object} { x, y, hw, hh, where, alt }
+     */
+    function placeSelected(it) {
+        var vs = versions(it), v, s, hw, hh, r, spots;
+        if (!it.callout) {
+            spots = districtSpots(it);
+            for (v = 0; v < vs.length; v++) for (s = 0; s < spots.length; s++) {
+                hw = vs[v].w / 2; hh = vs[v].h / 2;
+                if (within(spots[s][0], spots[s][1], hw, hh) && rectFits(spots[s][0], spots[s][1], hw, hh, it.rings)) return made(spots[s][0], spots[s][1], v, s === 0 ? 'pole' : 'inside');
+            }
+            for (v = 0; v < vs.length; v++)
+                if (vs[v].w * vs[v].h <= it.area / 2 && within(it.x, it.y, vs[v].w / 2, vs[v].h / 2)) return made(it.x, it.y, v, 'pole');
+        }
+        // Beside the district or its dot: the closest spot, counting a blank area as one line
+        // of text closer, and each other label's point it covers as a quarter line farther.
+        var dot = it.callout && o.obstacles && o.obstacles.length ? o.obstacles[0] : null, edge = [], k, q;
+        if (dot) edge.push([dot.x, dot.y]);
+        else for (k = 0; k < it.rings.length; k++) {
+            var every = Math.max(1, Math.floor(it.rings[k].length / 150));
+            for (q = 0; q < it.rings[k].length; q += every) edge.push(it.rings[k][q]);
+        }
+        var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (k = 0; k < edge.length; k++) {
+            x0 = Math.min(x0, edge[k][0]); x1 = Math.max(x1, edge[k][0]); y0 = Math.min(y0, edge[k][1]); y1 = Math.max(y1, edge[k][1]);
+        }
+        hw = vs[0].w / 2; hh = vs[0].h / 2;
+        var pad = dot ? dot.hw : 0, line = vs[0].h, least = pad + Math.max(gap, line / 8), st = line / 5, best = null, bestScore = Infinity;
+        for (var cx = x0 - hw - 2 * line - pad; cx <= x1 + hw + 2 * line + pad; cx += st) {
+            for (var cy = y0 - hh - 2 * line - pad; cy <= y1 + hh + 2 * line + pad; cy += st) {
+                if (!within(cx, cy, hw, hh)) continue;
+                var d = Infinity;
+                for (k = 0; k < edge.length; k++) {
+                    var ex = Math.max(0, Math.abs(edge[k][0] - cx) - hw), ey = Math.max(0, Math.abs(edge[k][1] - cy) - hh);
+                    d = Math.min(d, Math.sqrt(ex * ex + ey * ey));
+                }
+                if (d < least) continue;
+                // Among equally close spots, one level with the district reads best.
+                var score = d + 0.3 * Math.max(0, Math.abs(cy - it.y) - (y1 - y0) / 2);
+                if (score >= bestScore + line / 4) continue;
+                for (k = 0; k < items.length; k++)
+                    if (items[k] !== it && Math.abs(items[k].x - cx) < hw && Math.abs(items[k].y - cy) < hh) score += line / 4;
+                if (score >= bestScore) continue;
+                if (!dot && rectTouchesRings(cx, cy, hw, hh, it.rings)) continue;
+                if (overDistricts(cx, cy, hw, hh, it)) score += line;
+                if (score < bestScore) { best = [cx, cy]; bestScore = score; }
+            }
+        }
+        if (best) return made(best[0], best[1], 0, 'beside');
+        // No spot beside it: its label point, moved in from the margin if it has to be.
+        var b = o.bounds, fx = it.x, fy = it.y;
+        if (b) { fx = Math.max(b.minX + hw, Math.min(b.maxX - hw, fx)); fy = Math.max(b.minY + hh, Math.min(b.maxY - hh, fy)); }
+        return made(fx, fy, 0, fx === it.x && fy === it.y ? 'pole' : 'boundary');
+
+        /**
+         * Makes a spot from a position and a version.
+         *
+         * @param {number} x - center x
+         * @param {number} y - center y
+         * @param {number} n - the version's index
+         * @param {string} where - what kind of spot it is
+         * @returns {Object} { x, y, hw, hh, where, alt }
+         */
+        function made(x, y, n, where) {
+            r = { x: x, y: y, hw: vs[n].w / 2, hh: vs[n].h / 2, where: where };
+            if (it.alts) r.alt = n;
+            return r;
+        }
+    }
+    /**
+     * Tests whether a box covers part of any drawn district except one.
+     *
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @param {LabelItem} but - the label whose district doesn't count
+     * @returns {boolean} true if it does
+     */
+    function overDistricts(cx, cy, hw, hh, but) {
+        for (var k = 0; k < items.length; k++)
+            if (items[k] !== but && (insideRings(cx, cy, items[k].rings) || rectTouchesRings(cx, cy, hw, hh, items[k].rings))) return true;
+        return false;
+    }
+}
 // ============================================================================
 // Building the exported SVG
 // ============================================================================
@@ -4050,7 +4412,9 @@ function buildClassedSvg(o) {
                 if (sizeDiag(sizes[vi]) < bestDiag) { bestDiag = sizeDiag(sizes[vi]); chosen = vi; }
             }
             if (!fitted) rangeOverflow++;
-            if (chosen > 0) { rangeWrapped++; alts = sizes.slice(0, chosen + 1); }
+            if (chosen > 0) rangeWrapped++;
+            // MyCD tries every wrapping
+            if (chosen > 0 || opts.hideLabels) alts = opts.hideLabels ? sizes : sizes.slice(0, chosen + 1);
         }
         if (chosen > 0) {
             setFrameText(lr0.tf, lr0.versions[chosen].join('\r'), opts.fontSize, lr0.color, lr0.font);
@@ -4075,17 +4439,19 @@ function buildClassedSvg(o) {
     // no clear spot on their path move to the nearest clear area with a leader
     // line in the label's own text color. ----
     var shiftedIn = 0, shiftedOut = 0, unresolved = 0, crossing = 0, selMoved = '', exportLeaders = [], shrunk = 0, unwrapped = 0;
-    if ((shift_overlapping_labels && labelRecs.length > 1) || marker) {
+    var hiddenNames = [];
+    if ((shift_overlapping_labels && labelRecs.length > 1) || marker || opts.hideLabels) {
         var items = [];
         for (var lr = 0; lr < labelRecs.length; lr++) {
             var rec = labelRecs[lr], gbL = rec.tf.geometricBounds;
             items.push({ x: rec.pole.x, y: rec.pole.y, w: Math.abs(gbL[2] - gbL[0]) / scale, h: Math.abs(gbL[1] - gbL[3]) / scale,
-                rings: rec.rings, area: ringsArea(rec.rings), fixed: rec.fixed, callout: !!rec.callout,
+                rings: rec.rings, area: ringsArea(rec.rings), fixed: rec.fixed, range: !!rec.range, callout: !!rec.callout,
                 alts: rec.alts, alt: rec.alt || 0 });
         }
         var area = labelArea(sb, export_margin, opts.canvas);
         var diag = Math.sqrt(Math.pow(area.maxX - area.minX, 2) + Math.pow(area.maxY - area.minY, 2));
-        var spots = resolveLabels(items, { gap: label_gap * opts.fontSize / scale, maxR: diag, vertical: horizontal_preference,
+        var spots = (opts.hideLabels ? placeWithoutLeaders : resolveLabels)(items, { minOnDistrict: mycd_min_on_district, minOnRange: mycd_min_on_range,
+            gap: label_gap * opts.fontSize / scale, maxR: diag, vertical: horizontal_preference,
             // the callout dot: no label may cover it
             obstacles: marker ? [{ x: marker.x, y: marker.y, hw: marker.r, hh: marker.r }] : null,
             shrink: label_shrink_max,
@@ -4095,6 +4461,13 @@ function buildClassedSvg(o) {
             minLeader: (leader_text_gap + leader_min_length) * opts.fontSize / scale,
             // callouts prefer blank areas off the filled districts
             preferBlank: callout_prefer_blank, blankReach: 3 });
+        // MyCD: take the hidden labels out of the document and the export.
+        for (var hi = spots.length - 1; hi >= 0; hi--) {
+            if (spots[hi].where !== 'hidden') continue;
+            hiddenNames.unshift(labelRecs[hi].exp.lines.join(' '));
+            labelRecs[hi].tf.remove();
+            labelRecs.splice(hi, 1); exportLabels.splice(hi, 1); items.splice(hi, 1); spots.splice(hi, 1);
+        }
         // Leader width = its path's border width (selected or default) unless set.
         markTime('placement');
         var leaderWidthSel = strokeWidthFrom(leader_line_width, style.sel.width);
@@ -4113,7 +4486,8 @@ function buildClassedSvg(o) {
                 var altL = rcA.alts[spA.alt];
                 setFrameText(rcA.tf, altL.text.join('\r'), opts.fontSize, rcA.color, rcA.font);
                 rcA.exp.lines = altL.text.slice(0);
-                unwrapped++; changed[lr] = true;
+                if (spA.alt < rcA.alt) unwrapped++; else rangeWrapped++;
+                changed[lr] = true;
             }
             var shrinkA = spA.scale && spA.scale < 1 ? spA.scale : 1;
             if (shrinkA < 1) {
@@ -4135,7 +4509,7 @@ function buildClassedSvg(o) {
             rc.tf.translate(tgt[0] - (gbT[0] + gbT[2]) / 2, tgt[1] - (gbT[1] + gbT[3]) / 2);
             rc.exp.x = sp.x; rc.exp.y = sp.y;
             if (sp.where === 'pole') continue;
-            if (rc.fixed) { if (!rc.callout) selMoved = sp.where; }
+            if (rc.fixed) { if (!rc.callout) selMoved = sp.where; if (sp.where === 'beside') overflow = 0; }
             else if (sp.where === 'outside') shiftedOut++; else shiftedIn++;
             if (sp.crossing) crossing++;
             if (sp.leader) {
@@ -4298,8 +4672,9 @@ function buildClassedSvg(o) {
             (opts.pointMethod === 'hybrid' ? 'a point toward the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '') +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their center to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
-        (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line,' : 'within its district') +
-            ' so it doesn\'t cover other labels.' : '') +
+        (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line, so it doesn\'t cover other labels.' :
+            selMoved === 'beside' ? 'beside its district, which is too small to hold it.' : 'within its district so it doesn\'t cover other labels.') : '') +
+        (hiddenNames.length ? '\n' + hiddenNames.length + ' label(s) hidden (MyCD) because they had no clear spot on their own district: ' + hiddenNames.join(', ') + '.' : '') +
         (unwrapped ? '\n' + unwrapped + ' wrapped label(s) put back on fewer lines, which left more space between labels.' : '') +
         (shrunk ? '\n' + shrunk + ' label(s) set up to ' + Math.round(label_shrink_max * 100) + '% smaller to separate them or fit their path.' : '') +
         (crossing ? '\n' + crossing + ' leader line(s) had no route clear of other labels and cross one.' : '') +
@@ -4322,7 +4697,7 @@ function buildClassedSvg(o) {
         if (opts.exportSvg && exportNote.indexOf('Saved the classed SVG') < 0) problems.push('SVG not saved');
         if (opts.exportPng && exportNote.indexOf('Saved the PNG') < 0) problems.push('PNG not saved');
         return { problems: problems, summary: summary,
-                 line: placed + '/' + shapes.length + ' labeled' + (shiftedOut ? ', ' + shiftedOut + ' with a leader' : '') +
+                 line: placed + '/' + shapes.length + ' labeled' + (shiftedOut ? ', ' + shiftedOut + ' with a leader' : '') + (hiddenNames.length ? ', ' + hiddenNames.length + ' hidden' : '') +
                        (problems.length ? '; ' + problems.join(', ') : '') };
     }
     alert(summary);
@@ -5328,7 +5703,7 @@ function buildClassedSvg(o) {
         var cdRow = pf.add('group');
         var cdBox = cdRow.add('checkbox', undefined, 'MyCD');
         cdBox.value = mycd;
-        cdBox.helpTip = 'Sets the PNG size above, fills any unused space with empty canvas, and multiplies the label font size, typed or auto. The larger labels appear in the document and the SVG too.';
+        cdBox.helpTip = 'Sets the PNG size above, fills any unused space with empty canvas, and multiplies the label font size, typed or auto. No leader lines are drawn: labels that do not fit are hidden, smallest districts first, but never the selected one. This applies to the document and the SVG too.';
         cdRow.add('statictext', undefined, 'Small PNG, exactly ' + mycd_png_max_width + ' x ' + mycd_png_max_height + ' px, with labels ' + mycd_font_scale + ' times the size');
         var plainWide = pngWide.text, plainHigh = pngHigh.text, cdWas = false;   // the sizes to go back to
         var orow = pf.add('group');
@@ -5425,6 +5800,7 @@ function buildClassedSvg(o) {
                 // 'auto' or a number; resolved once the map's size is known.
                 fontSize: autoOr(size.text),
                 fontScale: cdBox.value ? mycd_font_scale : 1,
+                hideLabels: !!cdBox.value,
                 canvas: cdBox.value ? { width: mycd_png_max_width, height: mycd_png_max_height } : null,
                 trimZeros1: trim1.value,
                 trimZeros2: trim2.value,

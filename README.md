@@ -20,7 +20,7 @@ Each run goes through these steps:
 6. **Find the label points.** Each shape's label point is found with the [method](#starting-point) chosen in the setup screen. If the selected district lies inside a range, a dot is drawn at its point.
 7. **Create and measure the labels.** Each label's text comes from the district's name. Illustrator lays out all the text in one go, and the script measures it to decide which labels need to wrap.
 8. **Resolve overlaps.** The script tries several placement orders and keeps the best: no leader lines crossing a label if possible, then the most labels on their own district. The [labeling criteria](#labeling-criteria) give the full rules.
-9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line.
+9. **Draw the result.** Labels move to their final positions, and any label moved off its district gets a leader line. With **MyCD**, labels that don't fit are hidden instead.
 10. **Save the files.** The SVG is built directly from the source shapes. The PNG is exported by Illustrator from the finished map. Both get a blank margin on every side.
 
 With **Automate** on, steps other than the setup screen repeat for every entry in the list. The SVG is read once and each label point is found once, then reused for the rest of the batch. At the end, the document is put back as it was.
@@ -96,7 +96,7 @@ When the batch ends, even if it stopped early, the script puts the document back
 
 The PNG is made as large as fits inside its maximum width and height, margin included, and keeps the map's proportions. At 2400 x 2400, California comes out 2091 pixels wide and 2400 high.
 
-Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
+Tick **MyCD** for a small PNG with larger labels. It makes the PNG exactly 308 x 264 pixels and doubles the label font size, whether you typed a size or left it on auto. The map keeps its proportions, and the space it doesn't fill is empty canvas (transparent when `png_transparent` is on). Labels may use that space, but not the margin around it. The SVG gets the same canvas shape. The larger labels appear in the document and the SVG too. At this size leader lines are too thin to see, so none are drawn: [some labels are hidden](#labels-with-mycd) instead. Clearing the box brings back the width and height you had. MyCD files use the same names as normal ones, so save them to a different output folder.
 
 Every SVG and PNG has a blank margin around the outermost edge of the map: 5% of its longer side, the same width on all four sides. Labels stay out of the margin. For the PNG, the script resizes the artboard while it exports, then puts it back. To change the margin, set `export_margin` at the top of the script; `0` turns it off.
 
@@ -246,6 +246,16 @@ Sideways moves are preferred: vertical distance counts double.
 - Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
 - **Inside a range:** the district's path is not drawn. A dot marks its starting point, and a leader line joins the dot to the label. The label prefers a blank area, such as the ocean, over filled districts.
 
+### Labels with MyCD
+
+MyCD replaces the rules above for moving labels. It draws no leader lines, and labels keep their full size.
+
+- **The selected label is always shown.** It goes inside its district if it fits. If the district is at least twice the label's size, the label stays on its starting point. Otherwise it goes right beside the district, or beside the dot that marks a district inside a range, in a blank area if one is near.
+- **Other labels must sit on their own district.** A label is shown only where at least half of it is on its own district, clear of the other labels, the dot and the selected district. A range label can use a spot with 30% on the range if there is no better one.
+- **The smallest districts lose their labels first.** Labels are placed from the largest district to the smallest. A label left out gets a second chance: up to three neighbors may shift within their own districts to make room.
+
+The run summary lists the hidden labels.
+
 ### Leader lines
 
 - A leader runs from the edge of the text, after a small gap, to the district's starting point. If another label covers that point, it runs to an uncovered part of the district.
@@ -282,6 +292,8 @@ You can use the script without changing any of these. They are in the **Settings
 | `mycd` | `false` | Whether MyCD starts ticked |
 | `mycd_png_max_width`, `mycd_png_max_height` | `308`, `264` | The PNG's exact width and height in pixels with MyCD |
 | `mycd_font_scale` | `2` | What MyCD multiplies the label font size by |
+| `mycd_min_on_district` | `0.5` | Least share of a label that must be on its own district for MyCD to show it |
+| `mycd_min_on_range` | `0.3` | The same for a range label that has no spot at that share |
 | `automate`, `output_folder` | `false`, `''` | Starting values for the Automate options |
 
 ## Credits

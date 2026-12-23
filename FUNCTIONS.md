@@ -278,7 +278,7 @@ Where a label goes.
 
 - `x` (number): center x
 - `y` (number): center y
-- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot)
+- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot). With MyCD also 'beside' (the selected label next to its district) or 'hidden'
 - `leader` (Segment or null): its leader line
 - `scale` (number, optional): size to use, 1 = full size
 - `alt` (number, optional): index of the wrapping to use
@@ -298,6 +298,8 @@ Options for resolveLabels, with lengths in SVG units.
 - `preferBlank` (boolean): callouts prefer blank areas
 - `blankReach` (number): how many times further to look for a blank area
 - `bounds` (Object, optional): the area labels must stay inside { minX, minY, maxX, maxY }, so the margin is blank (see `labelArea`)
+- `minOnDistrict` (number, optional): for `placeWithoutLeaders`: the least share of a label that must be on its own district (0.5 = half)
+- `minOnRange` (number, optional): the same for a range label that has no spot at that share
 - `passes` (number, optional): most passes to try
 
 ### Type: `LabelRecord`
@@ -381,6 +383,7 @@ The choices made in the setup screen. Sizes can be 'auto'.
 - `exportSvg` (boolean): save the SVG
 - `exportPng` (boolean): save the PNG
 - `fontScale` (number): what the label font size is multiplied by: 1, or `mycd_font_scale` with MyCD ticked
+- `hideLabels` (boolean): with MyCD ticked: no leader lines, and labels without a clear spot on their own district are hidden
 - `canvas` (Object or null): with MyCD ticked, the shape { width, height } the exported files are expanded to; otherwise null
 - `pngMaxWidth` (number): the PNG's maximum width in pixels
 - `pngMaxHeight` (number): the PNG's maximum height in pixels
@@ -1399,6 +1402,152 @@ Does one placement pass: places each label in the given order, then tries to rem
 
 - `x` (number): the label's index
 - **Returns** (boolean): true if it worked
+
+### `placeWithoutLeaders(items, o)`
+
+Places labels without leader lines, for small maps (MyCD). The selected label is always shown. Every other label must sit on its own district, or it is hidden.
+
+- The selected label goes inside its district if it fits there. If it covers no more than half of a district it doesn't fit, it stays on its label point. Otherwise it goes right beside the district, or beside the dot that marks it, in a blank area if one is near.
+- The others are placed from the largest district to the smallest, so where labels compete for space, the smallest districts lose theirs first. A label needs a spot where at least o.minOnDistrict of it is on its own district, clear of other labels and of the selected district. A range label with no such spot may use one with o.minOnRange of it on the range.
+- A label left out gets a second chance: up to three neighbors may shift within their own districts to make room for it.
+
+- `items` (LabelItem[]): the labels to place
+- `o` (PlacementOptions): the options
+- **Returns** (Placement[]): one position per label, in the same order; where is 'hidden' for a label to leave out, and 'beside' for a selected label next to its district
+
+### `put(idx, s)`
+
+*Helper inside `placeWithoutLeaders`.* Records a label's position.
+
+- `idx` (number): the label's index
+- `s` (Object): its spot, from findSpot or placeSelected
+
+### `within(cx, cy, hw, hh)`
+
+*Helper inside `placeWithoutLeaders`.* Tests whether a box is inside the area for labels.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- **Returns** (boolean): true if it is
+
+### `overlapping(cx, cy, hw, hh, boxes)`
+
+*Helper inside `placeWithoutLeaders`.* Lists the labels and obstacles that a box would overlap.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- `boxes` (Box[]): the boxes to test
+- **Returns** (Box[]): the ones it overlaps
+
+### `enoughOn(cx, cy, hw, hh, rings, least)`
+
+*Helper inside `placeWithoutLeaders`.* Tests whether enough of a box is on a district.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- `rings` (Rings): the district's outlines
+- `least` (number): the share needed, 0 to 1
+- **Returns** (boolean): true if at least that share is
+
+### `versions(it)`
+
+*Helper inside `placeWithoutLeaders`.* Gets a label's versions, fewest lines first.
+
+- `it` (LabelItem): the label
+- **Returns** (LabelVersion[]): its versions, or just its size
+
+### `districtSpots(it)`
+
+*Helper inside `placeWithoutLeaders`.* Lists spots on a label's district, nearest its label point first, preferring sideways moves. Worked out once.
+
+- `it` (LabelItem): the label
+- **Returns** (Array.<number[]>): spots as [x, y, weighted squared distance]
+
+### `allowed(it, cx, cy, hw, hh)`
+
+*Helper inside `placeWithoutLeaders`.* Tests whether a label may sit at a spot, apart from the other labels: inside the area for labels, enough of it on its own district, and clear of the dot and the selected district.
+
+- `it` (LabelItem): the label
+- `cx` (number): spot x
+- `cy` (number): spot y
+- `hw` (number): half the label's width
+- `hh` (number): half its height
+- **Returns** (boolean): true if it may
+
+### `spotAt(it, s)`
+
+*Helper inside `placeWithoutLeaders`.* Gets one of a label's spots. The first is its label point, so the full list is only worked out for labels that have to move.
+
+- `it` (LabelItem): the label
+- `s` (number): the spot's index
+- **Returns** (number[] or undefined): [x, y, ...], or undefined past the last spot
+
+### `known(it, v, s)`
+
+*Helper inside `placeWithoutLeaders`.* Remembers what is known about one of a label's spots, because the same spots are tried many times while neighbors are moved.
+
+- `it` (LabelItem): the label
+- `v` (number): the version's index
+- `s` (number): the spot's index in districtSpots
+- **Returns** (Object): { ok: may the label sit here, fits: is it wholly on its district }; fits is filled in by fitsAt
+
+### `fitsAt(it, v, s)`
+
+*Helper inside `placeWithoutLeaders`.* Tests whether a label fits wholly on its district at one of its spots.
+
+- `it` (LabelItem): the label
+- `v` (number): the version's index
+- `s` (number): the spot's index in districtSpots
+- **Returns** (boolean): true if it fits
+
+### `findSpot(it, boxes)`
+
+*Helper inside `placeWithoutLeaders`.* Finds a label's best spot on its own district: its label point, then the nearest spot where it fits, then the nearest where enough of it is on the district.
+
+- `it` (LabelItem): the label
+- `boxes` (Box[]): the labels to keep clear of
+- **Returns** (Object or null): { x, y, hw, hh, where, alt }, or null if there is none
+
+### `makeRoom(idx)`
+
+*Helper inside `placeWithoutLeaders`.* Tries to show a hidden label by moving up to three neighbors within their own districts.
+
+- `idx` (number): the hidden label's index
+- **Returns** (boolean): true if it worked
+
+### `placeSelected(it)`
+
+*Helper inside `placeWithoutLeaders`.* Finds the selected label's spot. It is always given one.
+
+- `it` (LabelItem): the selected label
+- **Returns** (Object): { x, y, hw, hh, where, alt }
+
+### `made(x, y, n, where)`
+
+*Helper inside `placeSelected`.* Makes a spot from a position and a version.
+
+- `x` (number): center x
+- `y` (number): center y
+- `n` (number): the version's index
+- `where` (string): what kind of spot it is
+- **Returns** (Object): { x, y, hw, hh, where, alt }
+
+### `overDistricts(cx, cy, hw, hh, but)`
+
+*Helper inside `placeWithoutLeaders`.* Tests whether a box covers part of any drawn district except one.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- `but` (LabelItem): the label whose district doesn't count
+- **Returns** (boolean): true if it does
 
 ## Building the exported SVG
 
