@@ -27,7 +27,7 @@
  *            A path with no GEOID is a range of districts merged into one
  *            shape; it shows its whole value: "28-39, 41-47".
  * The map paths are also colored: default and selected colors and stroke
- * widths are set in the SETTINGS block below.
+ * widths are set in the Styling section below.
  *
  * SVG layouts:
  *   One group of paths: every path is a district; no range shapes.
@@ -47,7 +47,1172 @@
 
 #target illustrator
 
-// Types used in the function comments below.
+/**
+ * Does one complete labeling run: restores the original art, shows the setup screen (unless
+ * given a preset), reads the SVG, colors the map, places the labels, saves the files and
+ * reports a summary. The settings and every function except the driver live inside it.
+ *
+ * One labeling run. preset = null: interactive (dialog, alerts, Save dialog).
+ * It returns { automate: opts } when the dialog's Automate box is ticked; the
+ * driver at the end of the file then calls it once per list entry with those
+ * options (automated: no dialog, no alerts, no Save dialog) and gets back a result.
+ *
+ * @param {RunOptions|null} preset - null for an interactive run, or the options of an
+ *   automated run
+ * @returns {Object|RunResult|undefined} { automate: RunOptions } when Automate was ticked; a
+ *   RunResult from an automated run; otherwise nothing
+ * @throws {Object} { polylabelAbort, message } when an automated run can't continue
+ */
+function polylabelRun(preset) {
+
+// ============================================================================
+// Settings
+// ============================================================================
+
+// You don't need to change anything here to use the script: the setup screen that opens
+// when it starts covers the usual choices. The settings marked (setup screen) are only
+// that screen's starting values. The rest can be changed only here.
+// Colors, borders and fonts are in the Styling section below.
+//
+//   Colors    a hex value such as '7ea9d6', or 'black' or 'white'
+//   Sizes     a number in points, or 'auto' to fit the size of the map
+//   On/off    true or false
+//
+// "Label 1" is the selected district's label, such as "District 23".
+// "Label 2" is every other district's label, such as "23".
+
+// ---- Which district is selected ----
+// (setup screen) The entry the district list starts on, as a GEOID in quotes: the state's
+// two digits, then the district's two. null, or a GEOID that isn't in the SVG, starts it
+// on the first entry, the whole state.
+var selected_geoid = '0646';
+
+// ---- Attributes to read from the SVG ----
+// (setup screen) The names of the attributes on each <path>.
+var label_attribute = 'fme:NAMELSAD';      // Name Attribute: the label text, "Congressional District 23"
+var geoid_attribute = 'fme:GEOID';         // GEOID Attribute: each district's ID, "0623"
+var statefp_attribute = 'fme:STATEFP';     // State Attribute: the state's code, "06"
+
+// ---- Where labels go ----
+// (setup screen) Where each label starts:
+//   'selective'  the geographic midpoint (the center of the district's area), or the pole
+//                where the midpoint is outside the district or too close to its edge
+//   'hybrid'     the same, but instead of going all the way to the pole, the nearest point
+//                to the midpoint with enough room, on the line between the two
+//   'weighted'   part of the way (see weighted_position) along the line from the 'medial' point to
+//                the pole, if every point of it has enough room; otherwise the same as 'medial'
+//   'medial'     medial axis: halfway along the district's spine, the longest line down its
+//                center, or the nearest point of it with enough room
+//   'midpoint'   the geographic midpoint, unaltered. For testing point placement only, not for
+//                finished maps: it can be outside a curved district
+//   'pole'       pole of inaccessibility, the point farthest from the district's edges
+//   'skeleton'   straight skeleton: the last place left when every side of the district moves
+//                inward at the same speed; the pole where that is too close to its edge
+//   'triangles'  constrained Delaunay triangulation: the center of the largest triangle with
+//                enough room, when the district is divided into triangles between its corners
+var label_point_method = 'selective';
+// (setup screen) Weighted only: how far along the line, in percent. 0 = at the medial axis
+// point, 100 = at the pole.
+var weighted_position = 50;
+// Every method except 'midpoint' and 'pole': the least room a label point needs, as a share of
+// the pole's distance to the nearest edge. 0.5 = at least half. Higher values replace a method's
+// first choice more often; 0 replaces it only when it is outside the district.
+var selective_min_clearance = 0.5;
+var prefer_largest_polygon = true;         // a district in several pieces is labeled on its largest piece
+// A label that would overlap another moves to the nearest clear spot, on its own district
+// if possible. A label that leaves its district gets a leader line back to it.
+var shift_overlapping_labels = true;       // false = leave every label where it starts, even if labels overlap
+var horizontal_preference = 2;             // above 1, labels move sideways rather than up or down; 1 = no preference
+var label_gap = 0.15;                      // least space between labels, as a share of the font size
+var label_shrink_max = 0.07;               // most a label may shrink to fit (0.07 = 7%); 0 = never
+
+// ---- Leader lines ----
+var leader_text_gap = 0.1;                 // gap between the line and the text, as a share of the font size
+var leader_min_length = 0.5;               // shortest line allowed, as a share of the font size
+
+// ---- Ranges ----
+// Some SVGs merge several districts into one shape, a range, labeled "28-39, 41-47". Such
+// an SVG has two groups of paths: the map, whose id ends with range_group_suffix, and a
+// hidden group that holds every district. An SVG with one group has no ranges.
+var range_group_suffix = 'with_range';
+var wrap_range_labels = true;              // a long range label may wrap at its commas
+// A selected district inside a range is marked with a dot, and a leader line joins the dot
+// to its label. false = draw the district itself on top of the range instead.
+var range_selected_as_dot = true;
+var middot_size = 0.68;                    // the dot's diameter, as a multiple of the font size
+var callout_prefer_blank = true;           // put that label in a blank area, off the map, if there is one near enough
+
+// ---- Files to save ----
+// Files are named after the selected district (0623.svg, 0623.png), or after the state
+// (06.svg, 06.png) when the whole state is chosen.
+var export_classed_svg = true;             // (setup screen) save an SVG whose colors and text sizes can be edited in its <style> block
+var export_png = true;                     // (setup screen) save a PNG image
+var png_scale = 'auto';                    // (setup screen) PNG size in percent, 10 to about 776; 'auto' = png_width_px wide
+var png_width_px = 2400;                   // width of the PNG in pixels when png_scale is 'auto'
+var png_transparent = true;                // true = transparent background, false = white
+var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
+var automate = false;                      // (setup screen) make and save a map for every entry in the district list
+
+// ============================================================================
+// Styling
+// ============================================================================
+
+// ---- Colors and borders ----
+// Every district except the selected one.
+var default_label_fill = 'black';          // text color of label 2
+var default_path_fill = '7ea9d6';          // district color
+var default_path_stroke_color = 'white';   // border color
+var default_path_stroke_width = 'auto';    // border width
+// The selected district.
+var selected_label_fill = '7c3645';        // text color of label 1
+var selected_path_fill = 'fbf9c4';         // district color
+var selected_path_stroke_color = 'white';  // border color
+var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
+
+// ---- Label text ----
+var label_font_size = 'auto';              // (setup screen) size of both labels; 'auto' = 2.125% of the map's width
+var label_1_bold = true;                   // label 1 in bold
+var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the saved SVG, first choice first
+
+// ---- Leader line style ----
+var leader_line_color = 'auto';            // 'auto' = the color of the label's text
+var leader_line_width = 'auto';            // 'auto' = the width of the district's border
+
+/**
+ * Reads a color setting: black, white, or a hex value with three or six digits. Throws an
+ * error for anything else.
+ *
+ * @param {string} s - the setting
+ * @returns {number[]} [red, green, blue], each 0 to 255
+ * @throws {Error} if the setting isn't a color
+ */
+function parseColor(s) {
+    var named = { black: '000000', white: 'ffffff' };
+    var v = String(s).replace(/^\s+|\s+$/g, '').toLowerCase();
+    if (named[v]) v = named[v];
+    v = v.replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/.test(v)) v = v.charAt(0) + v.charAt(0) + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2);
+    if (!/^[0-9a-f]{6}$/.test(v)) throw new Error('Not a color: ' + s);
+    return [parseInt(v.substr(0, 2), 16), parseInt(v.substr(2, 2), 16), parseInt(v.substr(4, 2), 16)];
+}
+
+/**
+ * Converts a color setting to CSS form.
+ *
+ * @param {string} setting - a color (see parseColor)
+ * @returns {string} such as "#7ea9d6"
+ * @throws {Error} if the setting isn't a color
+ */
+function hexColor(setting) {
+    var c = parseColor(setting), out = '#';
+    for (var i = 0; i < 3; i++) out += (c[i] < 16 ? '0' : '') + c[i].toString(16);
+    return out;
+}
+
+/**
+ * Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt map, at least
+ * 0.45 pt), and twice that for the selected district so its outline stands out.
+ *
+ * @param {number} mapWidthPt - the map's width in points
+ * @returns {Object} { def, sel } in points
+ */
+function autoStrokeWidths(mapWidthPt) {
+    /**
+     * Limits a number to a range. No code calls it at present.
+     *
+     * @param {number} v - the number
+     * @param {number} lo - lowest allowed
+     * @param {number} hi - highest allowed
+     * @returns {number} the limited number
+     */
+    function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+    /**
+     * Rounds a width to the nearest 0.05 pt.
+     *
+     * @param {number} v - the width
+     * @returns {number} the rounded width
+     */
+    function round(v) { return Math.round(v * 20) / 20; } // nearest 0.05 pt
+    // No upper limit: borders keep the same weight relative to the map, however
+    // large Illustrator made it on import.
+    var def = round(Math.max(0.45, mapWidthPt / 1200));
+    return { def: def, sel: round(def * 2) };
+}
+
+/**
+ * Works out the 'auto' sizes from the map's width, so labels look the same at any map size.
+ *
+ * 'auto' sizes that grow with the map, so labels read the same whatever size
+ * Illustrator gave the map when it opened the SVG (FME SVGs often open several
+ * thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
+ * 1.5 pt dot and 0.25 pt polylabel precision. The PNG gets png_width_px pixels.
+ *
+ * @param {number} mapWidthPt - the map's width in points
+ * @param {number} pngWidthPx - wanted PNG width in pixels
+ * @returns {Object} { font, dot, precision } in points and pngScale in percent
+ */
+function autoLabelSizes(mapWidthPt, pngWidthPx) {
+    var k = mapWidthPt / 600;
+    /**
+     * Rounds a size to a multiple of a step, and to at least one step.
+     *
+     * @param {number} v - the size
+     * @param {number} step - the step
+     * @returns {number} the rounded size
+     */
+    function r(v, step) { return Math.max(step, Math.round(v / step) * step); }
+    return {
+        font: r(12.75 * k, 0.5),
+        dot: r(1.5 * k, 0.1),
+        precision: Math.max(0.01, 0.25 * k),
+        pngScale: Math.max(10, Math.min(776, Math.round(pngWidthPx / mapWidthPt * 100)))
+    };
+}
+
+/**
+ * Resolves a size setting. Zero, negative and invalid values count as 'auto'.
+ *
+ * @param {string|number} setting - 'auto' or a number
+ * @param {number} auto - the value 'auto' stands for
+ * @returns {number} the size
+ */
+function sizeFrom(setting, auto) {
+    if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
+    var v = parseFloat(setting);
+    return isNaN(v) || v <= 0 ? auto : v;
+}
+
+/**
+ * Resolves a border width setting. Unlike sizeFrom, it accepts 0 (no border).
+ *
+ * @param {string|number} setting - 'auto' or a number
+ * @param {number} auto - the value 'auto' stands for
+ * @returns {number} the width in points
+ */
+function strokeWidthFrom(setting, auto) {
+    if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
+    var n = parseFloat(setting);
+    return isNaN(n) ? auto : n;
+}
+
+// Styling lives in one <style> block; elements only carry classes and data-*
+// attributes, so colors, borders and fonts can be edited after the fact:
+//   .district            every district path         (default fill / stroke)
+//   .district.range      a range of merged districts (cut around a copied district)
+//   .district.selected   the selected district
+//   .label               every label                 (font, size, centering)
+//   .label-1             the selected district's label ("District 23")
+//   .label-2             every other label ("7", "28-39, 41-47")
+//   .label-2.range-label a range's label (may be wrapped onto several lines)
+//   .pole                optional pole markers
+//   .leader              line from a shifted label to its path
+//   .leader-1 / .leader-2 its color: label 1's or label 2's text color
+//   .marker              dot marking a selected district that sits inside a range
+//   .geoid-0646 / .range-28-39-41-47
+//                        parent / child: a path, its label(s) and its leader line
+//                        share this class, e.g. .geoid-0646 { ... } styles all three
+/**
+ * Builds the exported SVG's style block from the colors, widths and font settings.
+ *
+ * @param {CssSettings} css - the values to use
+ * @returns {string} the CSS rules
+ */
+function buildCss(css) {
+    return [
+        '.district { fill: ' + css.defFill + '; stroke: ' + css.defStroke + '; stroke-width: ' + css.defWidth + '; stroke-linejoin: round; }',
+        '.district.range { fill-rule: evenodd; }',
+        '.district.selected { fill: ' + css.selFill + '; stroke: ' + css.selStroke + '; stroke-width: ' + css.selWidth + '; }',
+        '.label { font-family: ' + css.fontFamily + '; font-size: ' + css.fontSize + 'px; text-anchor: middle; dominant-baseline: central; }',
+        '.label-1 { fill: ' + css.selLabel + '; font-weight: ' + (css.bold ? 'bold' : 'normal') + '; }',
+        '.label-2 { fill: ' + css.defLabel + '; }',
+        // labels set slightly smaller to separate them or fit their path
+        (function () {
+            var st = shrinkSteps(css.shrink), r = [];
+            for (var q = 1; q < st.length; q++)
+                r.push('.size-' + Math.round(st[q] * 1000) + ' { font-size: ' + fmt(css.fontSize * st[q]) + 'px; }');
+            return r.join('\n    ');
+        })(),
+        '.pole { fill: #000000; }',
+        '.marker { fill: ' + css.selLabel + '; stroke: none; }',
+        '.leader { fill: none; stroke-linecap: round; }',
+        '.leader-1 { stroke: ' + (css.leaderColor || css.selLabel) + '; stroke-width: ' + (css.leaderWidth || css.selWidth) + '; }',
+        '.leader-2 { stroke: ' + (css.leaderColor || css.defLabel) + '; stroke-width: ' + (css.leaderWidth || css.defWidth) + '; }'
+    ].join('\n    ');
+}
+
+// ============================================================================
+// Combined algorithms
+// ============================================================================
+
+// The setup screen's choices for finding label points. Those with mix: true combine other
+// methods; the setup screen marks them.
+var LABEL_POINT_METHODS = [
+    { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
+    { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint that isn\'t near an edge, on a line to the pole of inaccessibility.' },
+    { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the medial axis point to the pole of inaccessibility, if that line stays clear of the edges.' },
+    { id: 'midpoint', text: 'Geographic midpoint', hint: 'For testing only, not finished maps: the unaltered center of the area, which can be outside the district.' },
+    { id: 'pole', text: 'Pole of inaccessibility', hint: 'The point farthest from the district\'s edges, so the label is as clear of them as it can be.' },
+    { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its center. Follows curved shapes.' },
+    { id: 'skeleton', text: 'Straight skeleton', hint: 'The last place left when every side of the district moves inward at the same speed.' },
+    { id: 'triangles', text: 'Constrained Delaunay triangulation', hint: 'The center of the largest triangle when the district is divided into triangles between its corners.' }
+];
+
+/**
+ * Selective: the geographic midpoint, or the pole of inaccessibility where the midpoint is
+ * outside the shape or too close to its edge (see farEnough).
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the label point, with replaced = true if it isn't the midpoint
+ */
+function selectivePoint(rings, pole) {
+    var mid = shapeMidpoint(rings);
+    if (farEnough(mid, pole)) return mid;
+    pole.replaced = true;
+    return pole;
+}
+
+/**
+ * Hybrid: the geographic midpoint, or where that is unsuitable, the nearest suitable point to it
+ * on the line to the pole of inaccessibility (see pointTowardPole).
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the label point, with replaced = true if it isn't the midpoint
+ */
+function hybridPoint(rings, pole) {
+    var mid = shapeMidpoint(rings);
+    if (farEnough(mid, pole)) return mid;
+    var point = mid ? pointTowardPole(mid, pole, rings) : pole;
+    point.replaced = true;
+    return point;
+}
+
+/**
+ * Finds the nearest point to a shape's midpoint that is inside the shape and far enough from
+ * its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough
+ * means at least selective_min_clearance times the pole's distance to the nearest edge.
+ *
+ * A point that is short of that distance by some amount can't have a suitable point nearer
+ * than that amount, so each step along the line can safely be that long. The pole itself is
+ * always suitable, so there is always an answer.
+ *
+ * @param {Pole} mid - the midpoint
+ * @param {Pole} pole - the pole of inaccessibility
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Pole} the point
+ */
+function pointTowardPole(mid, pole, rings) {
+    rings = labeledRings(rings);
+    var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
+    var need = selective_min_clearance * pole.distance, least = length / 1000;
+    var at = 0, distance = mid.distance;
+    while (at < length) {
+        at += Math.max(need - distance, least);
+        if (at >= length) break;
+        var x = mid.x + dx * at / length, y = mid.y + dy * at / length;
+        distance = pointToPolygonDist(x, y, rings);
+        if (distance > 0 && distance >= need) return { x: x, y: y, distance: distance };
+    }
+    return pole;
+}
+
+/**
+ * Weighted: a point part of the way from the medial axis point to the pole of inaccessibility,
+ * or the medial axis point where any of the line between them is unsuitable (see
+ * pointAlongLine).
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @param {number} weight - how far along the line, in percent: 0 = the medial axis point,
+ *   100 = the pole
+ * @returns {Pole} the label point, with replaced = true if the line was unsuitable
+ */
+function weightedPoint(rings, pole, weight) {
+    var start = medialPoint(rings, pole);
+    var along = pointAlongLine(start, pole, rings, weight), point = along || start;
+    point.replaced = !along;
+    return point;
+}
+
+/**
+ * Finds a point part of the way along the straight line from a starting point to a shape's pole of
+ * inaccessibility, as long as every point of the line is inside the shape and far enough from
+ * its edges (see pointTowardPole for what far enough means).
+ *
+ * A point with room to spare can't have an unsuitable point nearer than that spare room, so
+ * each step along the line can safely be that long.
+ *
+ * @param {Pole} start - the starting point
+ * @param {Pole} pole - the pole of inaccessibility
+ * @param {Rings} rings - the shape's outlines
+ * @param {number} weight - how far along the line, in percent: 0 = the start, 100 = the pole
+ * @returns {Pole|null} the point, or null if any part of the line is unsuitable
+ */
+function pointAlongLine(start, pole, rings, weight) {
+    rings = labeledRings(rings);
+    var dx = pole.x - start.x, dy = pole.y - start.y, length = Math.sqrt(dx * dx + dy * dy);
+    var need = selective_min_clearance * pole.distance, least = length / 1000;
+    var at = 0, distance = start.distance;
+    while (at < length) {
+        if (!(distance > 0 && distance >= need)) return null;
+        at += Math.max(distance - need, least);
+        if (at < length) distance = pointToPolygonDist(start.x + dx * at / length, start.y + dy * at / length, rings);
+    }
+    if (weight <= 0) return start;
+    if (weight >= 100) return pole;
+    var x = start.x + dx * weight / 100, y = start.y + dy * weight / 100;
+    return { x: x, y: y, distance: pointToPolygonDist(x, y, rings) };
+}
+
+// ============================================================================
+// Geographic midpoint algorithm
+// ============================================================================
+
+/**
+ * Finds a shape's geographic midpoint: the center of its area on the map, its balance point.
+ * Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
+ *
+ * The SVG has map coordinates, not latitude and longitude, so this is the center of the shape
+ * as drawn. In a curved or C-shaped district it can lie outside the shape: distance is then
+ * negative.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Pole|null} the midpoint, or null if the shape has no area
+ */
+function shapeMidpoint(rings) {
+    var polys = splitPolygons(rings), used = [], total = 0, sumX = 0, sumY = 0;
+    if (prefer_largest_polygon) polys = polys.slice(0, 1);
+    for (var p = 0; p < polys.length; p++) {
+        for (var k = 0; k < polys[p].rings.length; k++) {
+            var ring = polys[p].rings[k], area = 0, mx = 0, my = 0;
+            if (!ring.length) continue;
+            used.push(ring);
+            // Measured from the ring's first point, to keep the numbers small and exact.
+            var ox = ring[0][0], oy = ring[0][1];
+            for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                var ax = ring[j][0] - ox, ay = ring[j][1] - oy, bx = ring[i][0] - ox, by = ring[i][1] - oy;
+                var f = ax * by - bx * ay;
+                area += f; mx += (ax + bx) * f; my += (ay + by) * f;
+            }
+            if (!area) continue;
+            // The first ring is the polygon's outline; the rest are its holes.
+            var w = (k === 0 ? 1 : -1) * Math.abs(area);
+            total += w;
+            sumX += w * (ox + mx / (3 * area));
+            sumY += w * (oy + my / (3 * area));
+        }
+    }
+    if (!(total > 0)) return null;
+    var x = sumX / total, y = sumY / total;
+    return { x: x, y: y, distance: pointToPolygonDist(x, y, used) };
+}
+
+// ============================================================================
+// Pole of inaccessibility algorithm
+// ============================================================================
+
+/**
+ * Finds the pole of inaccessibility: the point inside a shape that is farthest from its edges.
+ * It covers the shape with square cells and keeps splitting the most promising one until no
+ * cell can beat the best point by more than the precision.
+ *
+ * rings: array of rings, each ring an array of [x, y]. All rings are tested with
+ * the even-odd rule, so holes and multi-part shapes (islands) both work.
+ * Returns {x, y, distance}: distance is the radius of the largest empty circle.
+ *
+ * @param {Rings} rings - the shape's outlines, each an array of [x, y] points
+ * @param {number} [precision=1] - how close to the true optimum to get, in the rings' units
+ *   (default 1)
+ * @returns {Pole} the label point
+ */
+function polylabel(rings, precision) {
+    precision = precision || 1.0;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var r, i, p;
+    for (r = 0; r < rings.length; r++) {
+        for (i = 0; i < rings[r].length; i++) {
+            p = rings[r][i];
+            if (p[0] < minX) minX = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[0] > maxX) maxX = p[0];
+            if (p[1] > maxY) maxY = p[1];
+        }
+    }
+    var width = maxX - minX, height = maxY - minY;
+    if (!(width > 0) || !(height > 0)) return { x: minX, y: minY, distance: 0 };
+
+    // Every edge as ax, ay, bx, by in one flat array: quicker to scan than rings.
+    var segs = [];
+    for (r = 0; r < rings.length; r++) {
+        var ring = rings[r];
+        for (i = 0, p = ring.length - 1; i < ring.length; p = i++) segs.push(ring[i][0], ring[i][1], ring[p][0], ring[p][1]);
+    }
+
+    var best = centroidCell(rings);
+    var bboxCell = makeCell(minX + width / 2, minY + height / 2, 0, rings);
+    if (bboxCell.d > best.d) best = bboxCell;
+
+    var cellSize = Math.max(precision, Math.min(width, height));
+    var h = cellSize / 2;
+    var queue = new MaxHeap();
+    for (var x = minX; x < maxX; x += cellSize) {
+        for (var y = minY; y < maxY; y += cellSize) addCell(x + h, y + h, h, 0);
+    }
+
+    while (queue.size() > 0) {
+        var cell = queue.pop();
+        if (cell.d > best.d) best = cell;
+        if (cell.max - best.d <= precision) continue;
+        h = cell.h / 2;
+        addCell(cell.x - h, cell.y - h, h, cell.near);
+        addCell(cell.x + h, cell.y - h, h, cell.near);
+        addCell(cell.x - h, cell.y + h, h, cell.near);
+        addCell(cell.x + h, cell.y + h, h, cell.near);
+    }
+    return { x: best.x, y: best.y, distance: best.d };
+
+    /**
+     * Measures a cell and queues it, or drops it early when it cannot contain a better point.
+     *
+     * Queue a cell, unless an edge is so close to its center that the cell can
+     * neither beat the best point nor contain a better one: then stop measuring
+     * at that edge. `near` is the parent cell's nearest edge, tried first because
+     * it is usually the one that rules the cell out.
+     *
+     * @param {number} cx - cell center x
+     * @param {number} cy - cell center y
+     * @param {number} ch - half the cell's size
+     * @param {number} near - index in segs of the parent cell's nearest edge
+     */
+    function addCell(cx, cy, ch, near) {
+        var reach = ch * Math.SQRT2, limit = Math.min(best.d, best.d + precision - reach);
+        var limitSq = limit > 0 ? limit * limit : -1;
+        if (limitSq > 0 && edgeDistSq(cx, cy, near) < limitSq) return;
+        var inside = false, minSq = Infinity, at = 0;
+        for (var s = 0; s < segs.length; s += 4) {
+            var ay = segs[s + 1], by = segs[s + 3];
+            if ((ay > cy) !== (by > cy) && (cx < (segs[s + 2] - segs[s]) * (cy - ay) / (by - ay) + segs[s])) inside = !inside;
+            var dsq = edgeDistSq(cx, cy, s);
+            if (dsq < minSq) { minSq = dsq; at = s; if (dsq < limitSq) return; }
+        }
+        var d = minSq === 0 ? 0 : (inside ? 1 : -1) * Math.sqrt(minSq);
+        queue.push({ x: cx, y: cy, h: ch, d: d, max: d + reach, near: at });
+    }
+    /**
+     * Squared distance from a point to one edge in the flat segs array.
+     *
+     * @param {number} px - point x
+     * @param {number} py - point y
+     * @param {number} s - index in segs where the edge starts
+     * @returns {number} squared distance
+     */
+    function edgeDistSq(px, py, s) {
+        var ex = segs[s], ey = segs[s + 1], dx = segs[s + 2] - ex, dy = segs[s + 3] - ey;
+        if (dx !== 0 || dy !== 0) {
+            var t = ((px - ex) * dx + (py - ey) * dy) / (dx * dx + dy * dy);
+            if (t > 1) { ex = segs[s + 2]; ey = segs[s + 3]; }
+            else if (t > 0) { ex += dx * t; ey += dy * t; }
+        }
+        dx = px - ex; dy = py - ey;
+        return dx * dx + dy * dy;
+    }
+}
+
+/**
+ * Makes a search cell with its signed distance and the best distance any point in it could
+ * have.
+ *
+ * @param {number} x - center x
+ * @param {number} y - center y
+ * @param {number} h - half the cell's size (0 for a single point)
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Cell} the cell
+ */
+function makeCell(x, y, h, rings) {
+    var d = pointToPolygonDist(x, y, rings);
+    return { x: x, y: y, h: h, d: d, max: d + h * Math.SQRT2 };
+}
+
+/**
+ * Makes a cell at the centroid of the shape's largest ring, a good first guess for the search.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Cell} the cell
+ */
+function centroidCell(rings) {
+    var ring = rings[0], bestArea = -1, k, i, j, a, b;
+    for (k = 0; k < rings.length; k++) {
+        var s = 0, rr = rings[k];
+        for (i = 0, j = rr.length - 1; i < rr.length; j = i++) s += rr[i][0] * rr[j][1] - rr[j][0] * rr[i][1];
+        if (Math.abs(s) > bestArea) { bestArea = Math.abs(s); ring = rr; }
+    }
+    var area = 0, x = 0, y = 0, f;
+    for (i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        a = ring[i]; b = ring[j];
+        f = a[0] * b[1] - b[0] * a[1];
+        x += (a[0] + b[0]) * f;
+        y += (a[1] + b[1]) * f;
+        area += f * 3;
+    }
+    if (area === 0) return makeCell(ring[0][0], ring[0][1], 0, rings);
+    return makeCell(x / area, y / area, 0, rings);
+}
+
+/**
+ * A priority queue of cells. The cell with the highest max always comes out first.
+ *
+ * @constructor
+ */
+function MaxHeap() { this.data = []; }
+
+/**
+ * Number of cells in the queue.
+ *
+ * @returns {number} the count
+ */
+MaxHeap.prototype.size = function () { return this.data.length; };
+
+/**
+ * Adds a cell to the queue.
+ *
+ * @param {Cell} item - a cell with a max value
+ */
+MaxHeap.prototype.push = function (item) {
+    var d = this.data, pos = d.length;
+    d.push(item);
+    while (pos > 0) {
+        var parent = (pos - 1) >> 1;
+        if (d[parent].max >= item.max) break;
+        d[pos] = d[parent];
+        pos = parent;
+    }
+    d[pos] = item;
+};
+
+/**
+ * Removes the cell with the highest max.
+ *
+ * @returns {Cell} that cell
+ */
+MaxHeap.prototype.pop = function () {
+    var d = this.data, top = d[0], last = d.pop();
+    var n = d.length;
+    if (n > 0) {
+        var pos = 0, half = n >> 1;
+        while (pos < half) {
+            var l = 2 * pos + 1, rgt = l + 1, c = l;
+            if (rgt < n && d[rgt].max > d[l].max) c = rgt;
+            if (d[c].max <= last.max) break;
+            d[pos] = d[c];
+            pos = c;
+        }
+        d[pos] = last;
+    }
+    return top;
+};
+
+// ============================================================================
+// Medial axis algorithm
+// ============================================================================
+
+// The medial axis of a shape is its skeleton: the centers of every circle that fits inside it
+// and touches its edge in two or more places. It is found here from points spaced evenly along
+// the outlines: the circles through each triangle of their Delaunay triangulation touch the
+// outline at three places with nothing inside them, so their centers lie on the axis.
+var MEDIAL_SAMPLES = 600;   // points per shape: more is more exact, but slower
+
+/**
+ * Finds the middle of a shape's medial axis: the point halfway along its spine. If that is too
+ * close to the shape's edge (see selective_min_clearance), the nearest point along the spine
+ * that has enough room is used, or failing that the pole of inaccessibility.
+ *
+ * The widest point of the medial axis isn't used, because that is the pole of inaccessibility.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the point, with replaced = true if it isn't the halfway point
+ */
+function medialPoint(rings, pole) {
+    var spine = medialSpine(rings), used = labeledRings(rings), need = selective_min_clearance * pole.distance, i;
+    if (spine.length) {
+        var half = spine[spine.length - 1].at / 2, x = spine[0].x, y = spine[0].y;
+        for (i = 1; i < spine.length; i++) {
+            if (spine[i].at < half) continue;
+            var a = spine[i - 1], b = spine[i], t = b.at > a.at ? (half - a.at) / (b.at - a.at) : 0;
+            x = a.x + (b.x - a.x) * t;
+            y = a.y + (b.y - a.y) * t;
+            break;
+        }
+        var d = pointToPolygonDist(x, y, used);
+        if (d > 0 && d >= need) return { x: x, y: y, distance: d };
+        spine.sort(function (p, q) { return Math.abs(p.at - half) - Math.abs(q.at - half); });
+        for (i = 0; i < spine.length; i++) {
+            d = pointToPolygonDist(spine[i].x, spine[i].y, used);
+            if (d > 0 && d >= need) return { x: spine[i].x, y: spine[i].y, distance: d, replaced: true };
+        }
+    }
+    pole.replaced = true;
+    return pole;
+}
+
+/**
+ * Finds the spine of a shape: the longest path along its medial axis. If the shape has several
+ * polygons, only the largest is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object[]} the points of the spine in order, as { x, y, at }, where at is the distance
+ *   from its start; empty if there is none
+ */
+function medialSpine(rings) {
+    var polys = splitPolygons(rings);
+    if (!polys.length || !(polys[0].area > 0)) return [];
+    var pts = outlineSamples(polys[0].rings, MEDIAL_SAMPLES), tris = delaunayTriangles(pts), nodes = [], sides = {}, i, j;
+    for (i = 0; i < tris.length; i++) {
+        var t = tris[i], v = pts[t.v[0]], u = pts[v.prev], w = pts[v.next];
+        // Is the center inside the shape? The outline's nearest point to it is v, so it is
+        // enough to see which side of the outline it is on there.
+        var left1 = (v.x - u.x) * (t.y - u.y) - (v.y - u.y) * (t.x - u.x) > 0;
+        var left2 = (w.x - v.x) * (t.y - v.y) - (w.y - v.y) * (t.x - v.x) > 0;
+        var corner = (v.x - u.x) * (w.y - v.y) - (v.y - u.y) * (w.x - v.x) > 0;
+        if (corner ? !(left1 && left2) : !(left1 || left2)) continue;
+        var id = nodes.length;
+        nodes.push({ x: t.x, y: t.y, r2: t.r2, links: [] });
+        // Neighboring triangles are joined, except across the outline itself.
+        for (j = 0; j < 3; j++) {
+            var a = t.v[j], b = t.v[(j + 1) % 3];
+            if (pts[a].next === b || pts[b].next === a) continue;
+            var key = Math.min(a, b) + '_' + Math.max(a, b), other = sides[key];
+            if (other === undefined) { sides[key] = id; continue; }
+            var d = Math.sqrt(Math.pow(nodes[other].x - t.x, 2) + Math.pow(nodes[other].y - t.y, 2));
+            nodes[id].links.push([other, d]);
+            nodes[other].links.push([id, d]);
+        }
+    }
+    if (!nodes.length) return [];
+    /**
+     * Measures the distance along the axis from one point to every other.
+     *
+     * @param {number} from - index of the starting point
+     * @returns {number} index of the farthest point; each point's from and at are set
+     */
+    function measure(from) {
+        var far = from, heap = new MaxHeap(), n;
+        for (n = 0; n < nodes.length; n++) { nodes[n].at = Infinity; nodes[n].from = -1; }
+        nodes[from].at = 0;
+        heap.push({ n: from, max: 0 });
+        while (heap.size()) {
+            var top = heap.pop(), node = nodes[top.n];
+            if (-top.max > node.at) continue;
+            if (node.at > nodes[far].at) far = top.n;
+            for (var l = 0; l < node.links.length; l++) {
+                var next = nodes[node.links[l][0]], at = node.at + node.links[l][1];
+                if (at < next.at) { next.at = at; next.from = top.n; heap.push({ n: node.links[l][0], max: -at }); }
+            }
+        }
+        return far;
+    }
+    // From the point farthest from the edges, the farthest point is one end; the farthest from that is the other.
+    var start = 0;
+    for (i = 1; i < nodes.length; i++) if (nodes[i].r2 > nodes[start].r2) start = i;
+    var spine = [], end = measure(measure(start));
+    for (i = end; i >= 0; i = nodes[i].from) spine.push({ x: nodes[i].x, y: nodes[i].y, at: nodes[i].at });
+    return spine.reverse();
+}
+
+/**
+ * Places points evenly along a polygon's outlines, each linked to its neighbors. Outlines are
+ * followed in the direction that keeps the inside of the polygon on the same side.
+ *
+ * @param {Rings} rings - the polygon: its outline, then its holes
+ * @param {number} count - about how many points to place in all
+ * @returns {Object[]} the points as { x, y, prev, next }, where prev and next are indexes
+ */
+function outlineSamples(rings, count) {
+    var total = 0, lengths = [], k, i, j, out = [];
+    for (k = 0; k < rings.length; k++) {
+        var len = 0, r = rings[k];
+        for (i = 0, j = r.length - 1; i < r.length; j = i++) len += Math.sqrt(Math.pow(r[i][0] - r[j][0], 2) + Math.pow(r[i][1] - r[j][1], 2));
+        lengths.push(len);
+        total += len;
+    }
+    for (k = 0; k < rings.length; k++) {
+        if (!lengths[k]) continue;
+        var ring = orientRing(rings[k], k > 0);
+        var n = Math.max(6, Math.round(count * lengths[k] / total)), step = lengths[k] / n, first = out.length;
+        var at = 0, done = 0, a = ring[0];
+        for (i = 1; i <= ring.length && done < n; i++) {
+            var b = ring[i % ring.length], side = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2));
+            while (done < n && side && done * step < at + side) {
+                var t = (done * step - at) / side, id = out.length;
+                // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
+                out.push({ x: a[0] + (b[0] - a[0]) * t + step * 1e-4 * Math.sin(id * 12.9898),
+                    y: a[1] + (b[1] - a[1]) * t + step * 1e-4 * Math.sin(id * 78.233), prev: id - 1, next: id + 1 });
+                done++;
+            }
+            at += side;
+            a = b;
+        }
+        if (out.length > first) { out[first].prev = out.length - 1; out[out.length - 1].next = first; }
+    }
+    return out;
+}
+
+// ============================================================================
+// Straight skeleton algorithm
+// ============================================================================
+
+var SKELETON_CORNERS = 80;   // most corners kept when an outline is simplified first: more is slower
+
+/**
+ * Finds a shape's straight skeleton point: the peak of its straight skeleton. If that is too
+ * close to the shape's edge (see selective_min_clearance), the pole of inaccessibility is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the point, with replaced = true if it is the pole instead
+ */
+function skeletonPoint(rings, pole) {
+    var peak = skeletonPeak(rings), d = peak ? pointToPolygonDist(peak.x, peak.y, labeledRings(rings)) : -1;
+    if (d > 0 && d >= selective_min_clearance * pole.distance) return { x: peak.x, y: peak.y, distance: d };
+    pole.replaced = true;
+    return pole;
+}
+
+/**
+ * Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the
+ * outline as every side moves inward at the same speed; the peak is the last place left when
+ * the outline has shrunk to nothing. It is like the highest point of a roof over the shape.
+ *
+ * The outline is simplified first. If the shape has several polygons, only the largest is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object|null} the peak as { x, y, height }, where height is how far the sides had
+ *   moved; null if it could not be found
+ */
+function skeletonPeak(rings) {
+    var poly = splitPolygons(rings)[0], i, k, nodes = [], peak = null, now = 0;
+    if (!poly || !(poly.area > 0)) return null;
+    var size = Math.sqrt(poly.area), tolerance = size * 0.003, tiny = size * 1e-9, simple, count;
+    do {
+        simple = [];
+        count = 0;
+        for (k = 0; k < poly.rings.length; k++) {
+            var s = simplifyRing(orientRing(poly.rings[k], k > 0), tolerance);
+            if (s.length < 3) continue;
+            simple.push(s);
+            count += s.length;
+        }
+        tolerance *= 1.3;
+    } while (count > SKELETON_CORNERS);
+    // Each node is a corner, and holds the direction of the side that starts there.
+    for (k = 0; k < simple.length; k++) {
+        var first = nodes.length, m = simple[k].length;
+        for (i = 0; i < m; i++) {
+            var a = simple[k][i], b = simple[k][(i + 1) % m], len = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2)) || 1;
+            nodes.push({ x: a[0], y: a[1], dx: (b[0] - a[0]) / len, dy: (b[1] - a[1]) / len });
+        }
+        for (i = 0; i < m; i++) { nodes[first + i].next = nodes[first + (i + 1) % m]; nodes[first + i].prev = nodes[first + (i + m - 1) % m]; }
+    }
+    /**
+     * Takes a corner out of its outline.
+     *
+     * @param {Object} v - the corner
+     */
+    function drop(v) { v.prev.next = v.next; v.next.prev = v.prev; v.gone = true; }
+    /**
+     * Tidies every outline after a change: removes sides that have shrunk to nothing and
+     * outlines that have vanished, then works out how each corner moves.
+     */
+    function tidy() {
+        var i, v, live = [], seen = [];
+        for (i = 0; i < nodes.length; i++) nodes[i].seen = false;
+        for (i = 0; i < nodes.length; i++) {
+            v = nodes[i];
+            if (v.gone || v.seen) continue;
+            var start, n, u = v, changed, round, ended = false;
+            do { u.seen = true; u = u.next; } while (u !== v);
+            do {
+                changed = false;
+                for (n = 1, u = v; u.next !== v; n++) {
+                    var w = u.next;
+                    if (Math.abs(w.x - u.x) > tiny || Math.abs(w.y - u.y) > tiny) { u = w; continue; }
+                    u.dx = w.dx; u.dy = w.dy;      // this side is gone: the next one starts here
+                    drop(w);
+                    n--;
+                }
+                if (n > 1 && Math.abs(v.x - u.x) <= tiny && Math.abs(v.y - u.y) <= tiny) {
+                    u.dx = v.dx; u.dy = v.dy;
+                    drop(v);
+                    v = u;
+                    n--;
+                }
+                // Flat now? Then it has vanished into a line: end at the middle of that line.
+                var area = 0, around = 0, sharp = v, least = 2;
+                start = u = v;
+                do {
+                    area += (u.x - v.x) * (u.next.y - v.y) - (u.next.x - v.x) * (u.y - v.y);
+                    around += Math.sqrt(Math.pow(u.next.x - u.x, 2) + Math.pow(u.next.y - u.y, 2));
+                    round = u.prev.dx * u.dx + u.prev.dy * u.dy;
+                    if (round < least) { least = round; sharp = u; }
+                    u = u.next;
+                } while (u !== start);
+                if (n < 3 || Math.abs(area) < size * size * 1e-9) {
+                    var left = around / 4, step;
+                    for (u = sharp; ; u = u.next) {
+                        step = Math.sqrt(Math.pow(u.next.x - u.x, 2) + Math.pow(u.next.y - u.y, 2));
+                        if (step >= left || u.next === sharp) break;
+                        left -= step;
+                    }
+                    step = step ? Math.min(1, left / step) : 0;
+                    peak = { x: u.x + (u.next.x - u.x) * step, y: u.y + (u.next.y - u.y) * step, height: now };
+                    u = start;
+                    do { u.gone = true; u = u.next; } while (u !== start);
+                    ended = true;
+                } else if (least < -1 + 1e-9) {    // folded back on itself: cut the spike off
+                    var p = sharp.prev, after = sharp.next;
+                    if (Math.pow(sharp.x - p.x, 2) + Math.pow(sharp.y - p.y, 2) < Math.pow(after.x - sharp.x, 2) + Math.pow(after.y - sharp.y, 2)) { p.dx = sharp.dx; p.dy = sharp.dy; }
+                    drop(sharp);
+                    v = p;
+                    changed = true;
+                }
+            } while (changed);
+            if (ended) continue;
+            do {
+                var q = u.prev, share = 1 + q.dx * u.dx + q.dy * u.dy;
+                u.wx = -(q.dy + u.dy) / share;
+                u.wy = (q.dx + u.dx) / share;
+                u.inward = q.dx * u.dy - q.dy * u.dx < -1e-12;
+                live.push(u);
+                u = u.next;
+            } while (u !== start);
+        }
+        nodes = live;
+    }
+    tidy();
+    for (var guard = 0; nodes.length && guard < 1000; guard++) {
+        // What happens next: a side shrinks to nothing, or an inward corner meets another side.
+        var soon = Infinity, hit = null, side = null, t;
+        for (i = 0; i < nodes.length; i++) {
+            var v = nodes[i], u = v.next;
+            v.length = (u.x - v.x) * v.dx + (u.y - v.y) * v.dy;
+            v.grow = (u.wx - v.wx) * v.dx + (u.wy - v.wy) * v.dy;
+            if (v.grow < -1e-12) { t = Math.max(0, -v.length / v.grow); if (t < soon) soon = t; }
+        }
+        for (i = 0; i < nodes.length; i++) {
+            var c = nodes[i];
+            if (!c.inward) continue;
+            for (k = 0; k < nodes.length; k++) {
+                var e = nodes[k], rate = c.wy * e.dx - c.wx * e.dy - 1;
+                if (rate > -1e-12) continue;
+                var away = (c.y - e.y) * e.dx - (c.x - e.x) * e.dy;
+                if (away < -tiny || (t = Math.max(0, away) / -rate) >= soon || e === c || e === c.prev) continue;
+                var along = (c.x - e.x + (c.wx - e.wx) * t) * e.dx + (c.y - e.y + (c.wy - e.wy) * t) * e.dy;
+                if (along < -tiny || along > e.length + e.grow * t + tiny) continue;
+                soon = t; hit = c; side = e;
+            }
+        }
+        if (soon === Infinity) break;
+        now += soon;
+        for (i = 0; i < nodes.length; i++) { nodes[i].x += nodes[i].wx * soon; nodes[i].y += nodes[i].wy * soon; }
+        if (hit) {
+            // The corner cuts the side in two, which splits the outline (or joins a hole to it).
+            var twin = { x: hit.x, y: hit.y, dx: hit.dx, dy: hit.dy, next: hit.next, prev: side }, end = side.next;
+            hit.next.prev = twin;
+            hit.dx = side.dx; hit.dy = side.dy;
+            hit.next = end;
+            end.prev = hit;
+            side.next = twin;
+            nodes.push(twin);
+        }
+        tidy();
+    }
+    return peak;
+}
+
+/**
+ * Simplifies an outline: leaves out points that are within a set distance of the line joining
+ * the points kept on either side (the Douglas-Peucker method).
+ *
+ * @param {Point[]} ring - the outline
+ * @param {number} tolerance - the distance
+ * @returns {Point[]} the simplified outline
+ */
+function simplifyRing(ring, tolerance) {
+    var n = ring.length, far = 0, farD = -1, i, d, keep = [], out = [];
+    for (i = 1; i < n; i++) {
+        d = Math.pow(ring[i][0] - ring[0][0], 2) + Math.pow(ring[i][1] - ring[0][1], 2);
+        if (d > farD) { farD = d; far = i; }
+    }
+    keep[0] = keep[far] = true;
+    var spans = [[0, far], [far, n]];
+    while (spans.length) {
+        var s = spans.pop(), a = ring[s[0]], b = ring[s[1] % n], best = -1, at = -1;
+        for (i = s[0] + 1; i < s[1]; i++) {
+            d = segDistSq(ring[i][0], ring[i][1], a, b);
+            if (d > best) { best = d; at = i; }
+        }
+        if (at >= 0 && best > tolerance * tolerance) { keep[at] = true; spans.push([s[0], at], [at, s[1]]); }
+    }
+    for (i = 0; i < n; i++) if (keep[i]) out.push(ring[i]);
+    return out;
+}
+
+// ============================================================================
+// Constrained Delaunay triangulation algorithm
+// ============================================================================
+
+/**
+ * Finds a shape's triangulation point: the center of the largest triangle in its constrained
+ * Delaunay triangulation. If that is too close to the shape's edge (see
+ * selective_min_clearance), the next largest with enough room is used, or failing that the
+ * pole of inaccessibility.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {Pole} the point, with replaced = true if it isn't in the largest triangle
+ */
+function trianglePoint(rings, pole) {
+    var tris = shapeTriangles(rings), used = labeledRings(rings);
+    tris.sort(function (a, b) { return b.area - a.area; });
+    for (var i = 0; i < tris.length; i++) {
+        var d = pointToPolygonDist(tris[i].x, tris[i].y, used);
+        if (d > 0 && d >= selective_min_clearance * pole.distance) {
+            var point = { x: tris[i].x, y: tris[i].y, distance: d };
+            if (i) point.replaced = true;
+            return point;
+        }
+    }
+    pole.replaced = true;
+    return pole;
+}
+
+/**
+ * Divides a shape into triangles that use only its own corners and never cross its outline,
+ * and are otherwise as close to even-sided as possible (a constrained Delaunay triangulation).
+ * If the shape has several polygons, only the largest is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object[]} the triangles inside the shape as { x, y, area }: the center and area of each
+ */
+function shapeTriangles(rings) {
+    var poly = splitPolygons(rings)[0], pts = [], sides = [], i, k, out = [];
+    if (!poly || !(poly.area > 0)) return out;
+    var size = Math.sqrt(poly.area), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (k = 0; k < poly.rings.length; k++) {
+        var ring = orientRing(poly.rings[k], k > 0), first = pts.length, last = null;
+        for (i = 0; i < ring.length; i++) {
+            var x = ring[i][0], y = ring[i][1];
+            // Points almost on top of each other count as one: rounding can leave an outline's
+            // last point just past its first, which would make the outline cross itself.
+            if (last && Math.abs(last[0] - x) + Math.abs(last[1] - y) < size * 1e-4 ||
+                i && i === ring.length - 1 && Math.abs(ring[0][0] - x) + Math.abs(ring[0][1] - y) < size * 1e-4) continue;
+            last = ring[i];
+            // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
+            pts.push({ x: x + size * 1e-7 * Math.sin(pts.length * 12.9898), y: y + size * 1e-7 * Math.sin(pts.length * 78.233) });
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+        for (i = first; i < pts.length; i++) sides.push([i, i + 1 < pts.length ? i + 1 : first]);
+    }
+    // Four points well outside, so that every side of the shape has triangles on both sides.
+    var w = x1 - x0, h = y1 - y0, near = [], fixed = {};
+    pts.push({ x: x0 - w, y: y0 - h * 1.1 }, { x: x1 + w * 1.1, y: y0 - h }, { x: x1 + w, y: y1 + h * 1.2 }, { x: x0 - w * 1.2, y: y1 + h });
+    /**
+     * Tells which side of a line a point is on.
+     *
+     * @param {number} a - index of the line's first point
+     * @param {number} b - index of its second point
+     * @param {number} c - index of the point
+     * @returns {number} above 0 if c is on the inner side of a to b, below 0 if on the other
+     */
+    function turn(a, b, c) {
+        return (pts[b].x - pts[a].x) * (pts[c].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[c].x - pts[a].x);
+    }
+    /**
+     * Swaps the shared side of two triangles for the other diagonal of the four-sided figure
+     * they make.
+     *
+     * @param {number} a - index of one end of the shared side
+     * @param {number} b - index of its other end
+     * @param {number} c - index of the third point of the triangle on one side
+     * @param {number} d - index of the third point of the triangle on the other side
+     */
+    function flip(a, b, c, d) {
+        delete near[a][b];
+        delete near[b][a];
+        near[a][d] = c; near[d][c] = a; near[c][a] = d;
+        near[d][b] = c; near[b][c] = d; near[c][d] = b;
+    }
+    // near[a][b] is the third point of the triangle on the inner side of the line a to b.
+    for (i = 0; i < pts.length; i++) near.push({});
+    var tris = delaunayTriangles(pts);
+    for (i = 0; i < tris.length; i++) {
+        var v = tris[i].v, a = v[0], b = v[1], c = v[2];
+        if (turn(a, b, c) < 0) { b = v[2]; c = v[1]; }
+        near[a][b] = c; near[b][c] = a; near[c][a] = b;
+    }
+    // Put in any side of the outline that is missing, by flipping the lines that cross it.
+    for (k = 0; k < sides.length; k++) {
+        a = sides[k][0]; b = sides[k][1];
+        fixed[a + '_' + b] = fixed[b + '_' + a] = true;
+        if (near[a][b] !== undefined || near[b][a] !== undefined) continue;
+        var crossing = [], p = -1, q = -1, z, d;
+        for (var key in near[a]) {
+            if (!near[a].hasOwnProperty(key)) continue;
+            p = +key; q = near[a][key];
+            if (turn(a, b, p) <= 0 && turn(a, b, q) > 0 && turn(p, q, b) <= 0) break;
+            p = -1;
+        }
+        for (i = 0; p >= 0 && i < pts.length; i++) {
+            crossing.push([p, q]);
+            z = near[q][p];
+            if (z === undefined || z === b) break;
+            if (turn(a, b, z) > 0) q = z; else p = z;
+        }
+        for (i = crossing.length * crossing.length * 10 + 50; crossing.length && i > 0; i--) {
+            var line = crossing.shift();
+            p = line[0]; q = line[1]; c = near[p][q]; d = near[q][p];
+            if (c === undefined || d === undefined) continue;
+            if (!(turn(c, d, p) * turn(c, d, q) < 0)) { crossing.push(line); continue; }
+            flip(p, q, c, d);
+            if (c !== a && c !== b && d !== a && d !== b && (turn(a, b, c) > 0) !== (turn(a, b, d) > 0)) crossing.push([c, d]);
+        }
+    }
+    // Even the triangles out again, leaving the outline alone.
+    var todo = [];
+    for (i = 0; i < pts.length; i++) for (var o in near[i]) if (near[i].hasOwnProperty(o) && i < +o) todo.push([i, +o]);
+    for (i = pts.length * 60; todo.length && i > 0; i--) {
+        var l = todo.pop();
+        p = l[0]; q = l[1]; c = near[p][q]; d = near[q][p];
+        if (c === undefined || d === undefined || fixed[p + '_' + q]) continue;
+        // Is d inside the circle through p, q and c?
+        var D = pts[d], px = pts[p].x - D.x, py = pts[p].y - D.y, qx = pts[q].x - D.x, qy = pts[q].y - D.y, cx = pts[c].x - D.x, cy = pts[c].y - D.y;
+        var pl = px * px + py * py, ql = qx * qx + qy * qy, cl = cx * cx + cy * cy;
+        if (px * (qy * cl - ql * cy) - py * (qx * cl - ql * cx) + pl * (qx * cy - qy * cx) <= size * size * size * size * 1e-14) continue;
+        if (!(turn(c, d, p) * turn(c, d, q) < 0)) continue;
+        flip(p, q, c, d);
+        todo.push([p, d], [d, q], [q, c], [c, p]);
+    }
+    // The triangles inside are those that can be reached from the outline without crossing it.
+    var seen = {}, open = sides.slice(0);
+    while (open.length) {
+        var from = open.pop();
+        a = from[0]; b = from[1]; c = near[a][b];
+        if (c === undefined || seen[a + '_' + b]) continue;
+        seen[a + '_' + b] = seen[b + '_' + c] = seen[c + '_' + a] = true;
+        out.push({ x: (pts[a].x + pts[b].x + pts[c].x) / 3, y: (pts[a].y + pts[b].y + pts[c].y) / 3, area: turn(a, b, c) / 2 });
+        if (!fixed[b + '_' + c]) open.push([c, b]);
+        if (!fixed[c + '_' + a]) open.push([a, c]);
+    }
+    return out;
+}
+
+// ============================================================================
+// Common / Shared algorithm methods and functions
+// ============================================================================
+
+// Types used in the function comments.
 
 /**
  * One position, as [x, y].
@@ -334,260 +1499,175 @@
  */
 
 /**
- * Does one complete labeling run: restores the original art, shows the setup screen (unless
- * given a preset), reads the SVG, colors the map, places the labels, saves the files and
- * reports a summary. The settings and every function except the driver live inside it.
+ * Finds a shape's label point with the chosen method, using only its largest polygon when
+ * prefer_largest_polygon is on. Each method has its own section above. The midpoint method uses
+ * the geographic midpoint as it is, even if it is outside the shape.
  *
- * One labeling run. preset = null: interactive (dialog, alerts, Save dialog).
- * It returns { automate: opts } when the dialog's Automate box is ticked; the
- * driver at the end of the file then calls it once per list entry with those
- * options (automated: no dialog, no alerts, no Save dialog) and gets back a result.
- *
- * @param {RunOptions|null} preset - null for an interactive run, or the options of an
- *   automated run
- * @returns {Object|RunResult|undefined} { automate: RunOptions } when Automate was ticked; a
- *   RunResult from an automated run; otherwise nothing
- * @throws {Object} { polylabelAbort, message } when an automated run can't continue
+ * @param {Rings} rings - the shape's outlines
+ * @param {number} precision - see polylabel
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted', 'midpoint',
+ *   'medial', 'skeleton' or 'triangles'
+ * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
+ * @returns {Pole} the label point, with replaced = true if the method's first choice
+ *   was unsuitable, so another point was used
  */
-function polylabelRun(preset) {
-
-// ==== SETTINGS ====
-// You don't need to change anything here to use the script: the setup screen that opens
-// when it starts covers the usual choices. The settings marked (setup screen) are only
-// that screen's starting values. The rest can be changed only here.
-//
-//   Colors   a hex value such as '7ea9d6', or 'black' or 'white'
-//   Sizes     a number in points, or 'auto' to fit the size of the map
-//   On/off    true or false
-//
-// "Label 1" is the selected district's label, such as "District 23".
-// "Label 2" is every other district's label, such as "23".
-
-// ---- Colors and borders ----
-// Every district except the selected one.
-var default_label_fill = 'black';          // text color of label 2
-var default_path_fill = '7ea9d6';          // district color
-var default_path_stroke_color = 'white';   // border color
-var default_path_stroke_width = 'auto';    // border width
-// The selected district.
-var selected_label_fill = '7c3645';        // text color of label 1
-var selected_path_fill = 'fbf9c4';         // district color
-var selected_path_stroke_color = 'white';  // border color
-var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
-
-// ---- Which district is selected ----
-// (setup screen) The entry the district list starts on, as a GEOID in quotes: the state's
-// two digits, then the district's two. null, or a GEOID that isn't in the SVG, starts it
-// on the first entry, the whole state.
-var selected_geoid = '0646';
-
-// ---- Attributes to read from the SVG ----
-// (setup screen) The names of the attributes on each <path>.
-var label_attribute = 'fme:NAMELSAD';      // Name Attribute: the label text, "Congressional District 23"
-var geoid_attribute = 'fme:GEOID';         // GEOID Attribute: each district's ID, "0623"
-var statefp_attribute = 'fme:STATEFP';     // State Attribute: the state's code, "06"
-
-// ---- Label text ----
-var label_font_size = 'auto';              // (setup screen) size of both labels; 'auto' = 2.125% of the map's width
-var label_1_bold = true;                   // label 1 in bold
-var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the saved SVG, first choice first
-
-// ---- Where labels go ----
-// (setup screen) Where each label starts:
-//   'selective'  the geographic midpoint (the center of the district's area), or the pole
-//                where the midpoint is outside the district or too close to its edge
-//   'hybrid'     the same, but instead of going all the way to the pole, the nearest point
-//                to the midpoint with enough room, on the line between the two
-//   'weighted'   part of the way (see weighted_position) along the line from the 'medial' point to
-//                the pole, if every point of it has enough room; otherwise the same as 'medial'
-//   'medial'     medial axis: halfway along the district's spine, the longest line down its
-//                center, or the nearest point of it with enough room
-//   'midpoint'   the geographic midpoint, unaltered. For testing point placement only, not for
-//                finished maps: it can be outside a curved district
-//   'pole'       pole of inaccessibility, the point farthest from the district's edges
-//   'skeleton'   straight skeleton: the last place left when every side of the district moves
-//                inward at the same speed; the pole where that is too close to its edge
-//   'triangles'  constrained Delaunay triangulation: the center of the largest triangle with
-//                enough room, when the district is divided into triangles between its corners
-var label_point_method = 'selective';
-// (setup screen) Weighted only: how far along the line, in percent. 0 = at the medial axis
-// point, 100 = at the pole.
-var weighted_position = 50;
-// Every method except 'midpoint' and 'pole': the least room a label point needs, as a share of
-// the pole's distance to the nearest edge. 0.5 = at least half. Higher values replace a method's
-// first choice more often; 0 replaces it only when it is outside the district.
-var selective_min_clearance = 0.5;
-var prefer_largest_polygon = true;         // a district in several pieces is labeled on its largest piece
-// A label that would overlap another moves to the nearest clear spot, on its own district
-// if possible. A label that leaves its district gets a leader line back to it.
-var shift_overlapping_labels = true;       // false = leave every label where it starts, even if labels overlap
-var horizontal_preference = 2;             // above 1, labels move sideways rather than up or down; 1 = no preference
-var label_gap = 0.15;                      // least space between labels, as a share of the font size
-var label_shrink_max = 0.07;               // most a label may shrink to fit (0.07 = 7%); 0 = never
-
-// ---- Leader lines ----
-var leader_line_color = 'auto';            // 'auto' = the color of the label's text
-var leader_line_width = 'auto';            // 'auto' = the width of the district's border
-var leader_text_gap = 0.1;                 // gap between the line and the text, as a share of the font size
-var leader_min_length = 0.5;               // shortest line allowed, as a share of the font size
-
-// ---- Ranges ----
-// Some SVGs merge several districts into one shape, a range, labeled "28-39, 41-47". Such
-// an SVG has two groups of paths: the map, whose id ends with range_group_suffix, and a
-// hidden group that holds every district. An SVG with one group has no ranges.
-var range_group_suffix = 'with_range';
-var wrap_range_labels = true;              // a long range label may wrap at its commas
-// A selected district inside a range is marked with a dot, and a leader line joins the dot
-// to its label. false = draw the district itself on top of the range instead.
-var range_selected_as_dot = true;
-var middot_size = 0.68;                    // the dot's diameter, as a multiple of the font size
-var callout_prefer_blank = true;           // put that label in a blank area, off the map, if there is one near enough
-
-// ---- Files to save ----
-// Files are named after the selected district (0623.svg, 0623.png), or after the state
-// (06.svg, 06.png) when the whole state is chosen.
-var export_classed_svg = true;             // (setup screen) save an SVG whose colors and text sizes can be edited in its <style> block
-var export_png = true;                     // (setup screen) save a PNG image
-var png_scale = 'auto';                    // (setup screen) PNG size in percent, 10 to about 776; 'auto' = png_width_px wide
-var png_width_px = 2400;                   // width of the PNG in pixels when png_scale is 'auto'
-var png_transparent = true;                // true = transparent background, false = white
-var output_folder = '';                    // (setup screen) where to save; '' = the last folder used, if any
-var automate = false;                      // (setup screen) make and save a map for every entry in the district list
-// ==== END SETTINGS ====
-
-// ==== POLYLABEL CORE START ====
-// The setup screen's choices for finding label points. Those with mix: true combine other
-// methods; the setup screen marks them.
-var LABEL_POINT_METHODS = [
-    { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
-    { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint that isn\'t near an edge, on a line to the pole of inaccessibility.' },
-    { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the medial axis point to the pole of inaccessibility, if that line stays clear of the edges.' },
-    { id: 'midpoint', text: 'Geographic midpoint', hint: 'For testing only, not finished maps: the unaltered center of the area, which can be outside the district.' },
-    { id: 'pole', text: 'Pole of inaccessibility', hint: 'The point farthest from the district\'s edges, so the label is as clear of them as it can be.' },
-    { id: 'medial', text: 'Medial axis', hint: 'The middle of the district\'s spine, the line that runs down its center. Follows curved shapes.' },
-    { id: 'skeleton', text: 'Straight skeleton', hint: 'The last place left when every side of the district moves inward at the same speed.' },
-    { id: 'triangles', text: 'Constrained Delaunay triangulation', hint: 'The center of the largest triangle when the district is divided into triangles between its corners.' }
-];
+function labelPole(rings, precision, method, weight) {
+    if (method === 'midpoint') return shapeMidpoint(rings) || labelPole(rings, precision);
+    var pole = polylabel(labeledRings(rings), precision);
+    if (method === 'selective') return selectivePoint(rings, pole);
+    if (method === 'hybrid') return hybridPoint(rings, pole);
+    if (method === 'weighted') return weightedPoint(rings, pole, weight);
+    if (method === 'medial') return medialPoint(rings, pole);
+    if (method === 'skeleton') return skeletonPoint(rings, pole);
+    if (method === 'triangles') return trianglePoint(rings, pole);
+    return pole;
+}
 
 /**
- * Finds the pole of inaccessibility: the point inside a shape that is farthest from its edges.
- * It covers the shape with square cells and keeps splitting the most promising one until no
- * cell can beat the best point by more than the precision.
+ * Finds a shape's label point once and remembers it, so an automated batch doesn't search
+ * again.
  *
- * rings: array of rings, each ring an array of [x, y]. All rings are tested with
- * the even-odd rule, so holes and multi-part shapes (islands) both work.
- * Returns {x, y, distance}: distance is the radius of the largest empty circle.
- *
- * @param {Rings} rings - the shape's outlines, each an array of [x, y] points
- * @param {number} [precision=1] - how close to the true optimum to get, in the rings' units
- *   (default 1)
+ * @param {Shape} shape - the shape that keeps the result
+ * @param {Rings} rings - the outlines to use
+ * @param {number} precision - see polylabel
+ * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted', 'midpoint',
+ *   'medial', 'skeleton' or 'triangles'
+ * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
  * @returns {Pole} the label point
  */
-function polylabel(rings, precision) {
-    precision = precision || 1.0;
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    var r, i, p;
-    for (r = 0; r < rings.length; r++) {
-        for (i = 0; i < rings[r].length; i++) {
-            p = rings[r][i];
-            if (p[0] < minX) minX = p[0];
-            if (p[1] < minY) minY = p[1];
-            if (p[0] > maxX) maxX = p[0];
-            if (p[1] > maxY) maxY = p[1];
-        }
-    }
-    var width = maxX - minX, height = maxY - minY;
-    if (!(width > 0) || !(height > 0)) return { x: minX, y: minY, distance: 0 };
-
-    // Every edge as ax, ay, bx, by in one flat array: quicker to scan than rings.
-    var segs = [];
-    for (r = 0; r < rings.length; r++) {
-        var ring = rings[r];
-        for (i = 0, p = ring.length - 1; i < ring.length; p = i++) segs.push(ring[i][0], ring[i][1], ring[p][0], ring[p][1]);
-    }
-
-    var best = centroidCell(rings);
-    var bboxCell = makeCell(minX + width / 2, minY + height / 2, 0, rings);
-    if (bboxCell.d > best.d) best = bboxCell;
-
-    var cellSize = Math.max(precision, Math.min(width, height));
-    var h = cellSize / 2;
-    var queue = new MaxHeap();
-    for (var x = minX; x < maxX; x += cellSize) {
-        for (var y = minY; y < maxY; y += cellSize) addCell(x + h, y + h, h, 0);
-    }
-
-    while (queue.size() > 0) {
-        var cell = queue.pop();
-        if (cell.d > best.d) best = cell;
-        if (cell.max - best.d <= precision) continue;
-        h = cell.h / 2;
-        addCell(cell.x - h, cell.y - h, h, cell.near);
-        addCell(cell.x + h, cell.y - h, h, cell.near);
-        addCell(cell.x - h, cell.y + h, h, cell.near);
-        addCell(cell.x + h, cell.y + h, h, cell.near);
-    }
-    return { x: best.x, y: best.y, distance: best.d };
-
-    /**
-     * Measures a cell and queues it, or drops it early when it cannot contain a better point.
-     *
-     * Queue a cell, unless an edge is so close to its center that the cell can
-     * neither beat the best point nor contain a better one: then stop measuring
-     * at that edge. `near` is the parent cell's nearest edge, tried first because
-     * it is usually the one that rules the cell out.
-     *
-     * @param {number} cx - cell center x
-     * @param {number} cy - cell center y
-     * @param {number} ch - half the cell's size
-     * @param {number} near - index in segs of the parent cell's nearest edge
-     */
-    function addCell(cx, cy, ch, near) {
-        var reach = ch * Math.SQRT2, limit = Math.min(best.d, best.d + precision - reach);
-        var limitSq = limit > 0 ? limit * limit : -1;
-        if (limitSq > 0 && edgeDistSq(cx, cy, near) < limitSq) return;
-        var inside = false, minSq = Infinity, at = 0;
-        for (var s = 0; s < segs.length; s += 4) {
-            var ay = segs[s + 1], by = segs[s + 3];
-            if ((ay > cy) !== (by > cy) && (cx < (segs[s + 2] - segs[s]) * (cy - ay) / (by - ay) + segs[s])) inside = !inside;
-            var dsq = edgeDistSq(cx, cy, s);
-            if (dsq < minSq) { minSq = dsq; at = s; if (dsq < limitSq) return; }
-        }
-        var d = minSq === 0 ? 0 : (inside ? 1 : -1) * Math.sqrt(minSq);
-        queue.push({ x: cx, y: cy, h: ch, d: d, max: d + reach, near: at });
-    }
-    /**
-     * Squared distance from a point to one edge in the flat segs array.
-     *
-     * @param {number} px - point x
-     * @param {number} py - point y
-     * @param {number} s - index in segs where the edge starts
-     * @returns {number} squared distance
-     */
-    function edgeDistSq(px, py, s) {
-        var ex = segs[s], ey = segs[s + 1], dx = segs[s + 2] - ex, dy = segs[s + 3] - ey;
-        if (dx !== 0 || dy !== 0) {
-            var t = ((px - ex) * dx + (py - ey) * dy) / (dx * dx + dy * dy);
-            if (t > 1) { ex = segs[s + 2]; ey = segs[s + 3]; }
-            else if (t > 0) { ex += dx * t; ey += dy * t; }
-        }
-        dx = px - ex; dy = py - ey;
-        return dx * dx + dy * dy;
-    }
+function shapePole(shape, rings, precision, method, weight) {
+    var m = shape.poleMemo;
+    if (m && m.rings === rings && m.method === method && m.weight === weight && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
+    var pole = labelPole(rings, precision, method, weight);
+    shape.poleMemo = { rings: rings, precision: precision, method: method, weight: weight, pole: pole };
+    return pole;
 }
+
 /**
- * Makes a search cell with its signed distance and the best distance any point in it could
- * have.
+ * Tells whether a point is inside its shape and far enough from its edges to be a label point:
+ * at least selective_min_clearance times as far as the pole of inaccessibility is.
  *
- * @param {number} x - center x
- * @param {number} y - center y
- * @param {number} h - half the cell's size (0 for a single point)
- * @param {Rings} rings - the shape's outlines
- * @returns {Cell} the cell
+ * @param {Pole|null} point - the point, if there is one
+ * @param {Pole} pole - the shape's pole of inaccessibility
+ * @returns {boolean} true if the point is suitable
  */
-function makeCell(x, y, h, rings) {
-    var d = pointToPolygonDist(x, y, rings);
-    return { x: x, y: y, h: h, d: d, max: d + h * Math.SQRT2 };
+function farEnough(point, pole) {
+    return !!point && point.distance > 0 && point.distance >= selective_min_clearance * pole.distance;
+}
+
+/**
+ * Gets the part of a shape that its label point is worked out from: the largest polygon when
+ * prefer_largest_polygon is on, otherwise the whole shape.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Rings} the outlines to use
+ */
+function labeledRings(rings) {
+    if (prefer_largest_polygon) {
+        var polys = splitPolygons(rings);
+        if (polys.length > 1) return polys[0].rings;
+    }
+    return rings;
+}
+
+/**
+ * Splits a shape into separate polygons, each with its own holes.
+ *
+ * Split a shape's rings into polygons: each outer ring (inside an even number of
+ * the shape's other rings) with its holes (rings directly inside it). Returns
+ * [{rings: [outer, hole, ...], area}] largest first.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Object[]} the polygons as { rings, area }, largest first
+ */
+function splitPolygons(rings) {
+    var n = rings.length, depth = [], area = [], k, m;
+    for (k = 0; k < n; k++) {
+        var r = rings[k], s = 0;
+        for (var i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
+        area.push(Math.abs(s) / 2);
+        var d = 0;
+        if (r.length) for (m = 0; m < n; m++) if (m !== k && ringContains(rings[m], r[0][0], r[0][1])) d++;
+        depth.push(d);
+    }
+    var polys = [], owner = [];
+    for (k = 0; k < n; k++) if (depth[k] % 2 === 0) { owner[k] = polys.length; polys.push({ rings: [rings[k]], area: area[k] }); }
+    for (k = 0; k < n; k++) {
+        if (depth[k] % 2 === 0 || !rings[k].length) continue;
+        // a hole belongs to the smallest outer ring that holds it
+        var best = -1;
+        for (m = 0; m < n; m++) if (depth[m] % 2 === 0 && ringContains(rings[m], rings[k][0][0], rings[k][0][1]) &&
+            (best < 0 || area[m] < area[best])) best = m;
+        if (best >= 0) { polys[owner[best]].rings.push(rings[k]); polys[owner[best]].area -= area[k]; }
+    }
+    polys.sort(function (a, b) { return b.area - a.area; });
+    return polys;
+}
+
+/**
+ * Adds up a shape's area, with holes subtracted.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {number} the area
+ */
+function ringsArea(rings) {
+    var total = 0, outer = -1, outerArea = 0;
+    for (var k = 0; k < rings.length; k++) {
+        var r = rings[k], s = 0;
+        for (var i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
+        s = Math.abs(s) / 2;
+        // A ring inside another ring of the shape is a hole.
+        var hole = false;
+        for (var m = 0; m < rings.length && !hole; m++) if (m !== k && r.length && ringContains(rings[m], r[0][0], r[0][1])) hole = true;
+        total += hole ? -s : s;
+    }
+    return Math.abs(total);
+}
+
+/**
+ * Tests whether a point is inside a single ring.
+ *
+ * @param {Ring} ring - an array of [x, y] points
+ * @param {number} x - point x
+ * @param {number} y - point y
+ * @returns {boolean} true if inside
+ */
+function ringContains(ring, x, y) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        var a = ring[i], b = ring[j];
+        if ((a[1] > y) !== (b[1] > y) && (x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])) inside = !inside;
+    }
+    return inside;
+}
+
+/**
+ * Tests whether a point is inside a shape, allowing for holes.
+ *
+ * Is the point inside the rings (even-odd)? Much quicker than the distance.
+ *
+ * @param {number} x - point x
+ * @param {number} y - point y
+ * @param {Rings} rings - the shape's outlines
+ * @returns {boolean} true if inside
+ */
+function insideRings(x, y, rings) {
+    var inside = false;
+    for (var k = 0; k < rings.length; k++) if (ringContains(rings[k], x, y)) inside = !inside;
+    return inside;
+}
+
+/**
+ * Turns an outline, if needed, so that the inside of its polygon is always on the same side.
+ *
+ * @param {Point[]} ring - the outline
+ * @param {boolean} hole - true if it is a hole
+ * @returns {Point[]} the outline, or a reversed copy
+ */
+function orientRing(ring, hole) {
+    var area = 0;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) area += (ring[j][0] - ring[0][0]) * (ring[i][1] - ring[0][1]) - (ring[i][0] - ring[0][0]) * (ring[j][1] - ring[0][1]);
+    return (area > 0) === !hole ? ring : ring.slice(0).reverse();
 }
 
 /**
@@ -634,81 +1714,70 @@ function segDistSq(px, py, a, b) {
 }
 
 /**
- * Makes a cell at the centroid of the shape's largest ring, a good first guess for the search.
+ * Joins points into triangles whose surrounding circles hold no other point (a Delaunay
+ * triangulation), adding the points from left to right.
  *
- * @param {Rings} rings - the shape's outlines
- * @returns {Cell} the cell
+ * @param {Object[]} pts - the points, each with x and y
+ * @returns {Object[]} the triangles as { v, x, y, r2 }: the indexes of the three points, and the
+ *   circle through them (its center and squared radius)
  */
-function centroidCell(rings) {
-    var ring = rings[0], bestArea = -1, k, i, j, a, b;
-    for (k = 0; k < rings.length; k++) {
-        var s = 0, rr = rings[k];
-        for (i = 0, j = rr.length - 1; i < rr.length; j = i++) s += rr[i][0] * rr[j][1] - rr[j][0] * rr[i][1];
-        if (Math.abs(s) > bestArea) { bestArea = Math.abs(s); ring = rr; }
+function delaunayTriangles(pts) {
+    var n = pts.length, order = [], i, j, k;
+    if (n < 3) return [];
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (i = 0; i < n; i++) {
+        order.push(i);
+        x0 = Math.min(x0, pts[i].x); x1 = Math.max(x1, pts[i].x);
+        y0 = Math.min(y0, pts[i].y); y1 = Math.max(y1, pts[i].y);
     }
-    var area = 0, x = 0, y = 0, f;
-    for (i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        a = ring[i]; b = ring[j];
-        f = a[0] * b[1] - b[0] * a[1];
-        x += (a[0] + b[0]) * f;
-        y += (a[1] + b[1]) * f;
-        area += f * 3;
+    order.sort(function (a, b) { return pts[a].x - pts[b].x; });
+    // Start with one triangle big enough to hold every point.
+    var size = Math.max(x1 - x0, y1 - y0) || 1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    var all = pts.concat([{ x: cx - 20 * size, y: cy - size }, { x: cx, y: cy + 20 * size }, { x: cx + 20 * size, y: cy - size }]);
+    /**
+     * Makes a triangle and works out the circle through its corners.
+     *
+     * @param {number} a - index of the first point
+     * @param {number} b - index of the second point
+     * @param {number} c - index of the third point
+     * @returns {Object|null} the triangle, or null if the points are in a line
+     */
+    function triangle(a, b, c) {
+        var bx = all[b].x - all[a].x, by = all[b].y - all[a].y, dx = all[c].x - all[a].x, dy = all[c].y - all[a].y;
+        var d = 2 * (bx * dy - by * dx);
+        if (!d) return null;
+        var bl = bx * bx + by * by, dl = dx * dx + dy * dy, ux = (dy * bl - by * dl) / d, uy = (bx * dl - dx * bl) / d;
+        return { v: [a, b, c], x: all[a].x + ux, y: all[a].y + uy, r2: ux * ux + uy * uy };
     }
-    if (area === 0) return makeCell(ring[0][0], ring[0][1], 0, rings);
-    return makeCell(x / area, y / area, 0, rings);
+    var open = [triangle(n, n + 1, n + 2)], closed = [];
+    for (k = 0; k < n; k++) {
+        var p = all[order[k]], edges = {}, keep = [];
+        for (i = 0; i < open.length; i++) {
+            var t = open[i], ex = p.x - t.x, ey = p.y - t.y;
+            if (ex > 0 && ex * ex > t.r2) { closed.push(t); continue; }   // no later point can reach it
+            if (ex * ex + ey * ey >= t.r2) { keep.push(t); continue; }
+            for (j = 0; j < 3; j++) {
+                var a = t.v[j], b = t.v[(j + 1) % 3], key = Math.min(a, b) + '_' + Math.max(a, b);
+                if (edges[key]) edges[key] = null; else edges[key] = [a, b];
+            }
+        }
+        // The edges around the hole left by the removed triangles each join to the new point.
+        for (var e in edges) {
+            if (!edges.hasOwnProperty(e) || !edges[e]) continue;
+            var made = triangle(edges[e][0], edges[e][1], order[k]);
+            if (made) keep.push(made);
+        }
+        open = keep;
+    }
+    closed = closed.concat(open);
+    var out = [];
+    for (i = 0; i < closed.length; i++) if (closed[i].v[0] < n && closed[i].v[1] < n && closed[i].v[2] < n) out.push(closed[i]);
+    return out;
 }
 
-/**
- * A priority queue of cells. The cell with the highest max always comes out first.
- *
- * @constructor
- */
-function MaxHeap() { this.data = []; }
-/**
- * Number of cells in the queue.
- *
- * @returns {number} the count
- */
-MaxHeap.prototype.size = function () { return this.data.length; };
-/**
- * Adds a cell to the queue.
- *
- * @param {Cell} item - a cell with a max value
- */
-MaxHeap.prototype.push = function (item) {
-    var d = this.data, pos = d.length;
-    d.push(item);
-    while (pos > 0) {
-        var parent = (pos - 1) >> 1;
-        if (d[parent].max >= item.max) break;
-        d[pos] = d[parent];
-        pos = parent;
-    }
-    d[pos] = item;
-};
-/**
- * Removes the cell with the highest max.
- *
- * @returns {Cell} that cell
- */
-MaxHeap.prototype.pop = function () {
-    var d = this.data, top = d[0], last = d.pop();
-    var n = d.length;
-    if (n > 0) {
-        var pos = 0, half = n >> 1;
-        while (pos < half) {
-            var l = 2 * pos + 1, rgt = l + 1, c = l;
-            if (rgt < n && d[rgt].max > d[l].max) c = rgt;
-            if (d[c].max <= last.max) break;
-            d[pos] = d[c];
-            pos = c;
-        }
-        d[pos] = last;
-    }
-    return top;
-};
-
-// ---- SVG reading ----
+// ============================================================================
+// Reading the SVG
+// ============================================================================
 
 /**
  * Walks through the SVG text and calls a function for every <g> and <path> tag, in order.
@@ -863,6 +1932,7 @@ function getAttr(attrs, name) {
      */
     function isSpace(c) { return c === 32 || c === 9 || c === 10 || c === 13; }
 }
+
 /**
  * Multiplies two SVG transform matrices; the result applies m2 first, then m1.
  *
@@ -1026,7 +2096,81 @@ function pathTokens(d) {
     }
     return out;
 }
-// ---- label text ----
+
+/**
+ * Separates the map's paths from the hidden full set of districts, using the group whose id
+ * ends with the range suffix. Without such a group, every path is the map.
+ *
+ * Splits the SVG's paths. A "combined" file has a group whose id ends with
+ * rangeSuffix: that group is the map. Its other paths (the full set of districts,
+ * hidden in Illustrator) only supply a selected district that sits inside a range.
+ * Any other file: every path is the map.
+ *
+ * @param {Shape[]} shapes - from readSvgPaths
+ * @param {string} rangeSuffix - ending of the map group's id
+ * @returns {SplitShapes} the two sets of paths
+ */
+function splitShapes(shapes, rangeSuffix) {
+    var rangeId = null, i;
+    var re = new RegExp(rangeSuffix.replace(/([.*+?^${}()|\[\]\\])/g, '\\$1') + '$');
+    for (i = 0; i < shapes.length && rangeId === null; i++) if (re.test(shapes[i].group)) rangeId = shapes[i].group;
+    if (rangeId === null) return { map: shapes, hidden: [], rangeGroupId: null, hiddenGroupId: null };
+    var map = [], hidden = [], hiddenId = null;
+    for (i = 0; i < shapes.length; i++) {
+        if (shapes[i].group === rangeId) map.push(shapes[i]);
+        else { hidden.push(shapes[i]); if (hiddenId === null) hiddenId = shapes[i].group; }
+    }
+    return { map: map, hidden: hidden, rangeGroupId: rangeId, hiddenGroupId: hiddenId };
+}
+
+/**
+ * Finds the selected district on the map or, failing that, in the hidden group together with
+ * the range that contains it.
+ *
+ * The selected district's shape and where it came from.
+ *   {shape, fromHidden: false}  it is on the map
+ *   {shape, fromHidden: true, range: <range shape it falls in or null>}
+ *   null                        not in the file
+ *
+ * @param {SplitShapes} split - from splitShapes
+ * @param {string} geoid - the selected GEOID
+ * @returns {SelectedInfo|null} the district, or null if it isn't in the file
+ */
+function findSelected(split, geoid) {
+    var i;
+    for (i = 0; i < split.map.length; i++) if (split.map[i].geoid === geoid) return { shape: split.map[i], fromHidden: false };
+    for (i = 0; i < split.hidden.length; i++) {
+        if (split.hidden[i].geoid !== geoid) continue;
+        var n = districtNumber(geoid), range = null;
+        for (var j = 0; j < split.map.length && n !== null; j++) {
+            if (split.map[j].geoid === null && rangeContains(split.map[j].attr, n)) { range = split.map[j]; break; }
+        }
+        return { shape: split.hidden[i], fromHidden: true, range: range, number: n };
+    }
+    return null;
+}
+
+/**
+ * Finds the SVG shape that a document path came from, by comparing bounds.
+ *
+ * @param {Bounds} gb - the path's bounds [left, top, right, bottom]
+ * @param {Bounds[]} shapeBounds - every shape's bounds in document points
+ * @param {number} tol - largest difference allowed on any side
+ * @returns {number} the shape's index, or -1
+ */
+function matchShape(gb, shapeBounds, tol) {
+    var best = -1, bestErr = Infinity;
+    for (var i = 0; i < shapeBounds.length; i++) {
+        var b = shapeBounds[i], worst = 0;
+        for (var k = 0; k < 4; k++) worst = Math.max(worst, Math.abs(b[k] - gb[k]));
+        if (worst <= tol && worst < bestErr) { bestErr = worst; best = i; }
+    }
+    return best;
+}
+
+// ============================================================================
+// Label text
+// ============================================================================
 
 /**
  * Removes leading zeros ("07" becomes "7"); a value of only zeros becomes "0".
@@ -1053,6 +2197,25 @@ function labelFrom(value, re, trim) {
     var m = re.exec(value);
     if (!m) return null;
     return trim ? trimZeros(m[0]) : m[0];
+}
+
+/**
+ * Makes label 1, the selected district's text, in two parts so it can wrap.
+ *
+ * Label 1: {first: group 1, second: group 2} ("District", "7"), group 2 optionally
+ * without leading zeros. A regex with fewer than two groups gives {first: match}.
+ *
+ * @param {string|null} value - the path's name attribute
+ * @param {RegExp} re - the label 1 regex
+ * @param {boolean} trim - remove leading zeros from the second part
+ * @returns {Object|null} { first, second }, or null if nothing matched
+ */
+function label1From(value, re, trim) {
+    if (value === null) return null;
+    var m = re.exec(value);
+    if (!m) return null;
+    if (m.length < 3 || !m[1] || !m[2]) return { first: m[0], second: '' };
+    return { first: m[1], second: trim ? trimZeros(m[2]) : m[2] };
 }
 
 /**
@@ -1199,203 +2362,9 @@ function districtNumber(geoid) {
     return isNaN(n) ? null : n;
 }
 
-/**
- * Separates the map's paths from the hidden full set of districts, using the group whose id
- * ends with the range suffix. Without such a group, every path is the map.
- *
- * Splits the SVG's paths. A "combined" file has a group whose id ends with
- * rangeSuffix: that group is the map. Its other paths (the full set of districts,
- * hidden in Illustrator) only supply a selected district that sits inside a range.
- * Any other file: every path is the map.
- *
- * @param {Shape[]} shapes - from readSvgPaths
- * @param {string} rangeSuffix - ending of the map group's id
- * @returns {SplitShapes} the two sets of paths
- */
-function splitShapes(shapes, rangeSuffix) {
-    var rangeId = null, i;
-    var re = new RegExp(rangeSuffix.replace(/([.*+?^${}()|\[\]\\])/g, '\\$1') + '$');
-    for (i = 0; i < shapes.length && rangeId === null; i++) if (re.test(shapes[i].group)) rangeId = shapes[i].group;
-    if (rangeId === null) return { map: shapes, hidden: [], rangeGroupId: null, hiddenGroupId: null };
-    var map = [], hidden = [], hiddenId = null;
-    for (i = 0; i < shapes.length; i++) {
-        if (shapes[i].group === rangeId) map.push(shapes[i]);
-        else { hidden.push(shapes[i]); if (hiddenId === null) hiddenId = shapes[i].group; }
-    }
-    return { map: map, hidden: hidden, rangeGroupId: rangeId, hiddenGroupId: hiddenId };
-}
-
-// ---- classed SVG export ----
-// Styling lives in one <style> block; elements only carry classes and data-*
-// attributes, so colors, borders and fonts can be edited after the fact:
-//   .district            every district path         (default fill / stroke)
-//   .district.range      a range of merged districts (cut around a copied district)
-//   .district.selected   the selected district
-//   .label               every label                 (font, size, centering)
-//   .label-1             the selected district's label ("District 23")
-//   .label-2             every other label ("7", "28-39, 41-47")
-//   .label-2.range-label a range's label (may be wrapped onto several lines)
-//   .pole                optional pole markers
-//   .leader              line from a shifted label to its path
-//   .leader-1 / .leader-2 its color: label 1's or label 2's text color
-//   .marker              dot marking a selected district that sits inside a range
-//   .geoid-0646 / .range-28-39-41-47
-//                        parent / child: a path, its label(s) and its leader line
-//                        share this class, e.g. .geoid-0646 { ... } styles all three
-
-/**
- * Escapes the characters that have a meaning in XML.
- *
- * @param {string} s - any text
- * @returns {string} text that is safe in an element or attribute
- */
-function escapeXml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-/**
- * Converts a color setting to CSS form.
- *
- * @param {string} setting - a color (see parseColor)
- * @returns {string} such as "#7ea9d6"
- * @throws {Error} if the setting isn't a color
- */
-function hexColor(setting) {
-    var c = parseColor(setting), out = '#';
-    for (var i = 0; i < 3; i++) out += (c[i] < 16 ? '0' : '') + c[i].toString(16);
-    return out;
-}
-
-/**
- * Formats a number for the SVG, with at most two decimals.
- *
- * @param {number} v - the number
- * @returns {string} the text
- */
-function fmt(v) { return String(Math.round(v * 100) / 100); }
-
-/**
- * Builds the exported SVG's style block from the colors, widths and font settings.
- *
- * @param {CssSettings} css - the values to use
- * @returns {string} the CSS rules
- */
-function buildCss(css) {
-    return [
-        '.district { fill: ' + css.defFill + '; stroke: ' + css.defStroke + '; stroke-width: ' + css.defWidth + '; stroke-linejoin: round; }',
-        '.district.range { fill-rule: evenodd; }',
-        '.district.selected { fill: ' + css.selFill + '; stroke: ' + css.selStroke + '; stroke-width: ' + css.selWidth + '; }',
-        '.label { font-family: ' + css.fontFamily + '; font-size: ' + css.fontSize + 'px; text-anchor: middle; dominant-baseline: central; }',
-        '.label-1 { fill: ' + css.selLabel + '; font-weight: ' + (css.bold ? 'bold' : 'normal') + '; }',
-        '.label-2 { fill: ' + css.defLabel + '; }',
-        // labels set slightly smaller to separate them or fit their path
-        (function () {
-            var st = shrinkSteps(css.shrink), r = [];
-            for (var q = 1; q < st.length; q++)
-                r.push('.size-' + Math.round(st[q] * 1000) + ' { font-size: ' + fmt(css.fontSize * st[q]) + 'px; }');
-            return r.join('\n    ');
-        })(),
-        '.pole { fill: #000000; }',
-        '.marker { fill: ' + css.selLabel + '; stroke: none; }',
-        '.leader { fill: none; stroke-linecap: round; }',
-        '.leader-1 { stroke: ' + (css.leaderColor || css.selLabel) + '; stroke-width: ' + (css.leaderWidth || css.selWidth) + '; }',
-        '.leader-2 { stroke: ' + (css.leaderColor || css.defLabel) + '; stroke-width: ' + (css.leaderWidth || css.defWidth) + '; }'
-    ].join('\n    ');
-}
-
-/**
- * Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole
- * dots, styled only through classes. Its size is in points, the same as the map in
- * Illustrator, with y running down.
- *
- * @param {ExportData} o - the drawing's contents
- * @returns {string} the SVG file's text
- */
-function buildClassedSvg(o) {
-    var s = o.scale, b = o.box, w = (b.maxX - b.minX) * s, h = (b.maxY - b.minY) * s, out = [], i, j, k;
-    /**
-     * Converts a source x coordinate to the exported SVG.
-     *
-     * @param {number} x - x in SVG units
-     * @returns {string} x in points, formatted
-     */
-    function X(x) { return fmt((x - b.minX) * s); }
-    /**
-     * Converts a source y coordinate to the exported SVG.
-     *
-     * @param {number} y - y in SVG units
-     * @returns {string} y in points, formatted
-     */
-    function Y(y) { return fmt((y - b.minY) * s); }
-    /**
-     * Writes an element's data-geoid and data-name attributes, if it has those values.
-     *
-     * @param {Object} it - an item with geoid and name
-     * @returns {string} the attributes, or ''
-     */
-    function dataAttrs(it) {
-        return (it.geoid ? ' data-geoid="' + escapeXml(it.geoid) + '"' : '') + (it.name ? ' data-name="' + escapeXml(it.name) + '"' : '');
-    }
-    out.push('<?xml version="1.0" encoding="UTF-8"?>');
-    // No fixed width/height: the viewBox sets the drawing's coordinates (points)
-    // and the SVG scales to its container, centered, without distortion.
-    out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + fmt(w) + ' ' + fmt(h) + '" preserveAspectRatio="xMidYMid meet">');
-    if (o.title) out.push('  <title>' + escapeXml(o.title) + '</title>');
-    out.push('  <style>\n    ' + buildCss(o.css) + '\n  </style>');
-    out.push('  <g id="districts">');
-    for (i = 0; i < o.paths.length; i++) {
-        var p = o.paths[i], d = '';
-        for (j = 0; j < p.rings.length; j++) {
-            var ring = p.rings[j];
-            for (k = 0; k < ring.length; k++) d += (k ? 'L' : 'M') + X(ring[k][0]) + ',' + Y(ring[k][1]);
-            d += 'Z';
-        }
-        out.push('    <path class="' + p.classes + '"' + dataAttrs(p) + ' d="' + d + '"/>');
-    }
-    out.push('  </g>');
-    if (o.leaders && o.leaders.length) {
-        // Leader lines: from a shifted label's box to its path's pole, below the labels.
-        out.push('  <g id="leaders">');
-        for (i = 0; i < o.leaders.length; i++) {
-            var ld = o.leaders[i];
-            out.push('    <line class="' + ld.classes + '" x1="' + X(ld.x1) + '" y1="' + Y(ld.y1) + '" x2="' + X(ld.x2) + '" y2="' + Y(ld.y2) + '"/>');
-        }
-        out.push('  </g>');
-    }
-    if (o.markers && o.markers.length) {
-        // Dot marking a selected district that sits inside a range (its path isn't
-        // drawn); its leader runs from the dot's center to the label.
-        out.push('  <g id="markers">');
-        for (i = 0; i < o.markers.length; i++) {
-            var mk = o.markers[i];
-            out.push('    <circle class="' + mk.classes + '"' + dataAttrs(mk) + ' cx="' + X(mk.x) + '" cy="' + Y(mk.y) + '" r="' + fmt(mk.r) + '"/>');
-        }
-        out.push('  </g>');
-    }
-    out.push('  <g id="labels">');
-    for (i = 0; i < o.labels.length; i++) {
-        var l = o.labels[i], x = X(l.x), y = Y(l.y);
-        if (l.lines.length === 1) {
-            out.push('    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">' + escapeXml(l.lines[0]) + '</text>');
-        } else {
-            // Lines centered on the pole, 1.2em apart.
-            var t = '    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">';
-            for (j = 0; j < l.lines.length; j++) {
-                var dy = j === 0 ? -(l.lines.length - 1) * 0.6 : 1.2;
-                t += '<tspan x="' + x + '" dy="' + fmt(dy) + 'em">' + escapeXml(l.lines[j]) + '</tspan>';
-            }
-            out.push(t + '</text>');
-        }
-    }
-    out.push('  </g>');
-    if (o.dots && o.dots.length) {
-        out.push('  <g id="poles">');
-        for (i = 0; i < o.dots.length; i++) out.push('    <circle class="pole" cx="' + X(o.dots[i].x) + '" cy="' + Y(o.dots[i].y) + '" r="' + fmt(o.dots[i].r) + '"/>');
-        out.push('  </g>');
-    }
-    out.push('</svg>');
-    return out.join('\n');
-}
+// ============================================================================
+// Label placement: overlaps and leader lines
+// ============================================================================
 
 /**
  * Gives the outlines to place a shape's label in once a district has been copied on top of it.
@@ -1414,52 +2383,6 @@ function placementRings(shape, copied, copiedPoint) {
     if (!copied || shape === copied || !copiedPoint) return shape.rings;
     if (pointToPolygonDist(copiedPoint.x, copiedPoint.y, shape.rings) <= 0) return shape.rings;
     return shape.rings.concat(copied.rings);
-}
-
-/**
- * Finds the selected district on the map or, failing that, in the hidden group together with
- * the range that contains it.
- *
- * The selected district's shape and where it came from.
- *   {shape, fromHidden: false}  it is on the map
- *   {shape, fromHidden: true, range: <range shape it falls in or null>}
- *   null                        not in the file
- *
- * @param {SplitShapes} split - from splitShapes
- * @param {string} geoid - the selected GEOID
- * @returns {SelectedInfo|null} the district, or null if it isn't in the file
- */
-function findSelected(split, geoid) {
-    var i;
-    for (i = 0; i < split.map.length; i++) if (split.map[i].geoid === geoid) return { shape: split.map[i], fromHidden: false };
-    for (i = 0; i < split.hidden.length; i++) {
-        if (split.hidden[i].geoid !== geoid) continue;
-        var n = districtNumber(geoid), range = null;
-        for (var j = 0; j < split.map.length && n !== null; j++) {
-            if (split.map[j].geoid === null && rangeContains(split.map[j].attr, n)) { range = split.map[j]; break; }
-        }
-        return { shape: split.hidden[i], fromHidden: true, range: range, number: n };
-    }
-    return null;
-}
-
-/**
- * Makes label 1, the selected district's text, in two parts so it can wrap.
- *
- * Label 1: {first: group 1, second: group 2} ("District", "7"), group 2 optionally
- * without leading zeros. A regex with fewer than two groups gives {first: match}.
- *
- * @param {string|null} value - the path's name attribute
- * @param {RegExp} re - the label 1 regex
- * @param {boolean} trim - remove leading zeros from the second part
- * @returns {Object|null} { first, second }, or null if nothing matched
- */
-function label1From(value, re, trim) {
-    if (value === null) return null;
-    var m = re.exec(value);
-    if (!m) return null;
-    if (m.length < 3 || !m[1] || !m[2]) return { first: m[0], second: '' };
-    return { first: m[1], second: trim ? trimZeros(m[2]) : m[2] };
 }
 
 /**
@@ -1545,6 +2468,7 @@ function labelBoxes(items, spots) {
     }
     return r;
 }
+
 /**
  * Tests whether a line crosses any label box except one.
  *
@@ -1656,849 +2580,6 @@ function segHitsRect(x1, y1, x2, y2, minX, minY, maxX, maxY) {
         }
     }
     return true;
-}
-
-// ---- parent / child and label collisions ----
-
-/**
- * Makes the name that ties a path to its label and leader, such as "geoid-0646" or
- * "range-28-39-41-47".
- *
- * The key that ties a path to its label(s) and leader line: used as a class in
- * the CSS export and as the item name in Illustrator. "geoid-0646" for a
- * district, "range-28-39-41-47" for a range (from its original NAMELSAD).
- *
- * @param {Shape} shape - an SVG shape
- * @returns {string} the key
- */
-function parentKey(shape) {
-    if (shape.geoid !== null && shape.geoid !== undefined) return 'geoid-' + String(shape.geoid).replace(/[^A-Za-z0-9_-]/g, '_');
-    return 'range-' + String(shape.attr || '').replace(/[^0-9]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
-/**
- * Adds up a shape's area, with holes subtracted.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {number} the area
- */
-function ringsArea(rings) {
-    var total = 0, outer = -1, outerArea = 0;
-    for (var k = 0; k < rings.length; k++) {
-        var r = rings[k], s = 0;
-        for (var i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
-        s = Math.abs(s) / 2;
-        // A ring inside another ring of the shape is a hole.
-        var hole = false;
-        for (var m = 0; m < rings.length && !hole; m++) if (m !== k && r.length && ringContains(rings[m], r[0][0], r[0][1])) hole = true;
-        total += hole ? -s : s;
-    }
-    return Math.abs(total);
-}
-
-/**
- * Splits a shape into separate polygons, each with its own holes.
- *
- * Split a shape's rings into polygons: each outer ring (inside an even number of
- * the shape's other rings) with its holes (rings directly inside it). Returns
- * [{rings: [outer, hole, ...], area}] largest first.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {Object[]} the polygons as { rings, area }, largest first
- */
-function splitPolygons(rings) {
-    var n = rings.length, depth = [], area = [], k, m;
-    for (k = 0; k < n; k++) {
-        var r = rings[k], s = 0;
-        for (var i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
-        area.push(Math.abs(s) / 2);
-        var d = 0;
-        if (r.length) for (m = 0; m < n; m++) if (m !== k && ringContains(rings[m], r[0][0], r[0][1])) d++;
-        depth.push(d);
-    }
-    var polys = [], owner = [];
-    for (k = 0; k < n; k++) if (depth[k] % 2 === 0) { owner[k] = polys.length; polys.push({ rings: [rings[k]], area: area[k] }); }
-    for (k = 0; k < n; k++) {
-        if (depth[k] % 2 === 0 || !rings[k].length) continue;
-        // a hole belongs to the smallest outer ring that holds it
-        var best = -1;
-        for (m = 0; m < n; m++) if (depth[m] % 2 === 0 && ringContains(rings[m], rings[k][0][0], rings[k][0][1]) &&
-            (best < 0 || area[m] < area[best])) best = m;
-        if (best >= 0) { polys[owner[best]].rings.push(rings[k]); polys[owner[best]].area -= area[k]; }
-    }
-    polys.sort(function (a, b) { return b.area - a.area; });
-    return polys;
-}
-
-/**
- * Finds a shape's geographic midpoint: the center of its area on the map, its balance point.
- * Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
- *
- * The SVG has map coordinates, not latitude and longitude, so this is the center of the shape
- * as drawn. In a curved or C-shaped district it can lie outside the shape: distance is then
- * negative.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {Pole|null} the midpoint, or null if the shape has no area
- */
-function shapeMidpoint(rings) {
-    var polys = splitPolygons(rings), used = [], total = 0, sumX = 0, sumY = 0;
-    if (prefer_largest_polygon) polys = polys.slice(0, 1);
-    for (var p = 0; p < polys.length; p++) {
-        for (var k = 0; k < polys[p].rings.length; k++) {
-            var ring = polys[p].rings[k], area = 0, mx = 0, my = 0;
-            if (!ring.length) continue;
-            used.push(ring);
-            // Measured from the ring's first point, to keep the numbers small and exact.
-            var ox = ring[0][0], oy = ring[0][1];
-            for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-                var ax = ring[j][0] - ox, ay = ring[j][1] - oy, bx = ring[i][0] - ox, by = ring[i][1] - oy;
-                var f = ax * by - bx * ay;
-                area += f; mx += (ax + bx) * f; my += (ay + by) * f;
-            }
-            if (!area) continue;
-            // The first ring is the polygon's outline; the rest are its holes.
-            var w = (k === 0 ? 1 : -1) * Math.abs(area);
-            total += w;
-            sumX += w * (ox + mx / (3 * area));
-            sumY += w * (oy + my / (3 * area));
-        }
-    }
-    if (!(total > 0)) return null;
-    var x = sumX / total, y = sumY / total;
-    return { x: x, y: y, distance: pointToPolygonDist(x, y, used) };
-}
-
-/**
- * Gets the part of a shape that its label point is worked out from: the largest polygon when
- * prefer_largest_polygon is on, otherwise the whole shape.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {Rings} the outlines to use
- */
-function labeledRings(rings) {
-    if (prefer_largest_polygon) {
-        var polys = splitPolygons(rings);
-        if (polys.length > 1) return polys[0].rings;
-    }
-    return rings;
-}
-
-/**
- * Finds a point part of the way along the straight line from a starting point to a shape's pole of
- * inaccessibility, as long as every point of the line is inside the shape and far enough from
- * its edges (see pointTowardPole for what far enough means).
- *
- * A point with room to spare can't have an unsuitable point nearer than that spare room, so
- * each step along the line can safely be that long.
- *
- * @param {Pole} start - the starting point
- * @param {Pole} pole - the pole of inaccessibility
- * @param {Rings} rings - the shape's outlines
- * @param {number} weight - how far along the line, in percent: 0 = the start, 100 = the pole
- * @returns {Pole|null} the point, or null if any part of the line is unsuitable
- */
-function pointAlongLine(start, pole, rings, weight) {
-    rings = labeledRings(rings);
-    var dx = pole.x - start.x, dy = pole.y - start.y, length = Math.sqrt(dx * dx + dy * dy);
-    var need = selective_min_clearance * pole.distance, least = length / 1000;
-    var at = 0, distance = start.distance;
-    while (at < length) {
-        if (!(distance > 0 && distance >= need)) return null;
-        at += Math.max(distance - need, least);
-        if (at < length) distance = pointToPolygonDist(start.x + dx * at / length, start.y + dy * at / length, rings);
-    }
-    if (weight <= 0) return start;
-    if (weight >= 100) return pole;
-    var x = start.x + dx * weight / 100, y = start.y + dy * weight / 100;
-    return { x: x, y: y, distance: pointToPolygonDist(x, y, rings) };
-}
-
-/**
- * Finds the nearest point to a shape's midpoint that is inside the shape and far enough from
- * its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough
- * means at least selective_min_clearance times the pole's distance to the nearest edge.
- *
- * A point that is short of that distance by some amount can't have a suitable point nearer
- * than that amount, so each step along the line can safely be that long. The pole itself is
- * always suitable, so there is always an answer.
- *
- * @param {Pole} mid - the midpoint
- * @param {Pole} pole - the pole of inaccessibility
- * @param {Rings} rings - the shape's outlines
- * @returns {Pole} the point
- */
-function pointTowardPole(mid, pole, rings) {
-    rings = labeledRings(rings);
-    var dx = pole.x - mid.x, dy = pole.y - mid.y, length = Math.sqrt(dx * dx + dy * dy);
-    var need = selective_min_clearance * pole.distance, least = length / 1000;
-    var at = 0, distance = mid.distance;
-    while (at < length) {
-        at += Math.max(need - distance, least);
-        if (at >= length) break;
-        var x = mid.x + dx * at / length, y = mid.y + dy * at / length;
-        distance = pointToPolygonDist(x, y, rings);
-        if (distance > 0 && distance >= need) return { x: x, y: y, distance: distance };
-    }
-    return pole;
-}
-
-// ---- Medial axis ----
-// The medial axis of a shape is its skeleton: the centers of every circle that fits inside it
-// and touches its edge in two or more places. It is found here from points spaced evenly along
-// the outlines: the circles through each triangle of their Delaunay triangulation touch the
-// outline at three places with nothing inside them, so their centers lie on the axis.
-var MEDIAL_SAMPLES = 600;   // points per shape: more is more exact, but slower
-
-/**
- * Places points evenly along a polygon's outlines, each linked to its neighbors. Outlines are
- * followed in the direction that keeps the inside of the polygon on the same side.
- *
- * @param {Rings} rings - the polygon: its outline, then its holes
- * @param {number} count - about how many points to place in all
- * @returns {Object[]} the points as { x, y, prev, next }, where prev and next are indexes
- */
-function outlineSamples(rings, count) {
-    var total = 0, lengths = [], k, i, j, out = [];
-    for (k = 0; k < rings.length; k++) {
-        var len = 0, r = rings[k];
-        for (i = 0, j = r.length - 1; i < r.length; j = i++) len += Math.sqrt(Math.pow(r[i][0] - r[j][0], 2) + Math.pow(r[i][1] - r[j][1], 2));
-        lengths.push(len);
-        total += len;
-    }
-    for (k = 0; k < rings.length; k++) {
-        if (!lengths[k]) continue;
-        var ring = orientRing(rings[k], k > 0);
-        var n = Math.max(6, Math.round(count * lengths[k] / total)), step = lengths[k] / n, first = out.length;
-        var at = 0, done = 0, a = ring[0];
-        for (i = 1; i <= ring.length && done < n; i++) {
-            var b = ring[i % ring.length], side = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2));
-            while (done < n && side && done * step < at + side) {
-                var t = (done * step - at) / side, id = out.length;
-                // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
-                out.push({ x: a[0] + (b[0] - a[0]) * t + step * 1e-4 * Math.sin(id * 12.9898),
-                    y: a[1] + (b[1] - a[1]) * t + step * 1e-4 * Math.sin(id * 78.233), prev: id - 1, next: id + 1 });
-                done++;
-            }
-            at += side;
-            a = b;
-        }
-        if (out.length > first) { out[first].prev = out.length - 1; out[out.length - 1].next = first; }
-    }
-    return out;
-}
-
-/**
- * Joins points into triangles whose surrounding circles hold no other point (a Delaunay
- * triangulation), adding the points from left to right.
- *
- * @param {Object[]} pts - the points, each with x and y
- * @returns {Object[]} the triangles as { v, x, y, r2 }: the indexes of the three points, and the
- *   circle through them (its center and squared radius)
- */
-function delaunayTriangles(pts) {
-    var n = pts.length, order = [], i, j, k;
-    if (n < 3) return [];
-    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (i = 0; i < n; i++) {
-        order.push(i);
-        x0 = Math.min(x0, pts[i].x); x1 = Math.max(x1, pts[i].x);
-        y0 = Math.min(y0, pts[i].y); y1 = Math.max(y1, pts[i].y);
-    }
-    order.sort(function (a, b) { return pts[a].x - pts[b].x; });
-    // Start with one triangle big enough to hold every point.
-    var size = Math.max(x1 - x0, y1 - y0) || 1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    var all = pts.concat([{ x: cx - 20 * size, y: cy - size }, { x: cx, y: cy + 20 * size }, { x: cx + 20 * size, y: cy - size }]);
-    /**
-     * Makes a triangle and works out the circle through its corners.
-     *
-     * @param {number} a - index of the first point
-     * @param {number} b - index of the second point
-     * @param {number} c - index of the third point
-     * @returns {Object|null} the triangle, or null if the points are in a line
-     */
-    function triangle(a, b, c) {
-        var bx = all[b].x - all[a].x, by = all[b].y - all[a].y, dx = all[c].x - all[a].x, dy = all[c].y - all[a].y;
-        var d = 2 * (bx * dy - by * dx);
-        if (!d) return null;
-        var bl = bx * bx + by * by, dl = dx * dx + dy * dy, ux = (dy * bl - by * dl) / d, uy = (bx * dl - dx * bl) / d;
-        return { v: [a, b, c], x: all[a].x + ux, y: all[a].y + uy, r2: ux * ux + uy * uy };
-    }
-    var open = [triangle(n, n + 1, n + 2)], closed = [];
-    for (k = 0; k < n; k++) {
-        var p = all[order[k]], edges = {}, keep = [];
-        for (i = 0; i < open.length; i++) {
-            var t = open[i], ex = p.x - t.x, ey = p.y - t.y;
-            if (ex > 0 && ex * ex > t.r2) { closed.push(t); continue; }   // no later point can reach it
-            if (ex * ex + ey * ey >= t.r2) { keep.push(t); continue; }
-            for (j = 0; j < 3; j++) {
-                var a = t.v[j], b = t.v[(j + 1) % 3], key = Math.min(a, b) + '_' + Math.max(a, b);
-                if (edges[key]) edges[key] = null; else edges[key] = [a, b];
-            }
-        }
-        // The edges around the hole left by the removed triangles each join to the new point.
-        for (var e in edges) {
-            if (!edges.hasOwnProperty(e) || !edges[e]) continue;
-            var made = triangle(edges[e][0], edges[e][1], order[k]);
-            if (made) keep.push(made);
-        }
-        open = keep;
-    }
-    closed = closed.concat(open);
-    var out = [];
-    for (i = 0; i < closed.length; i++) if (closed[i].v[0] < n && closed[i].v[1] < n && closed[i].v[2] < n) out.push(closed[i]);
-    return out;
-}
-
-/**
- * Finds the spine of a shape: the longest path along its medial axis. If the shape has several
- * polygons, only the largest is used.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {Object[]} the points of the spine in order, as { x, y, at }, where at is the distance
- *   from its start; empty if there is none
- */
-function medialSpine(rings) {
-    var polys = splitPolygons(rings);
-    if (!polys.length || !(polys[0].area > 0)) return [];
-    var pts = outlineSamples(polys[0].rings, MEDIAL_SAMPLES), tris = delaunayTriangles(pts), nodes = [], sides = {}, i, j;
-    for (i = 0; i < tris.length; i++) {
-        var t = tris[i], v = pts[t.v[0]], u = pts[v.prev], w = pts[v.next];
-        // Is the center inside the shape? The outline's nearest point to it is v, so it is
-        // enough to see which side of the outline it is on there.
-        var left1 = (v.x - u.x) * (t.y - u.y) - (v.y - u.y) * (t.x - u.x) > 0;
-        var left2 = (w.x - v.x) * (t.y - v.y) - (w.y - v.y) * (t.x - v.x) > 0;
-        var corner = (v.x - u.x) * (w.y - v.y) - (v.y - u.y) * (w.x - v.x) > 0;
-        if (corner ? !(left1 && left2) : !(left1 || left2)) continue;
-        var id = nodes.length;
-        nodes.push({ x: t.x, y: t.y, r2: t.r2, links: [] });
-        // Neighboring triangles are joined, except across the outline itself.
-        for (j = 0; j < 3; j++) {
-            var a = t.v[j], b = t.v[(j + 1) % 3];
-            if (pts[a].next === b || pts[b].next === a) continue;
-            var key = Math.min(a, b) + '_' + Math.max(a, b), other = sides[key];
-            if (other === undefined) { sides[key] = id; continue; }
-            var d = Math.sqrt(Math.pow(nodes[other].x - t.x, 2) + Math.pow(nodes[other].y - t.y, 2));
-            nodes[id].links.push([other, d]);
-            nodes[other].links.push([id, d]);
-        }
-    }
-    if (!nodes.length) return [];
-    /**
-     * Measures the distance along the axis from one point to every other.
-     *
-     * @param {number} from - index of the starting point
-     * @returns {number} index of the farthest point; each point's from and at are set
-     */
-    function measure(from) {
-        var far = from, heap = new MaxHeap(), n;
-        for (n = 0; n < nodes.length; n++) { nodes[n].at = Infinity; nodes[n].from = -1; }
-        nodes[from].at = 0;
-        heap.push({ n: from, max: 0 });
-        while (heap.size()) {
-            var top = heap.pop(), node = nodes[top.n];
-            if (-top.max > node.at) continue;
-            if (node.at > nodes[far].at) far = top.n;
-            for (var l = 0; l < node.links.length; l++) {
-                var next = nodes[node.links[l][0]], at = node.at + node.links[l][1];
-                if (at < next.at) { next.at = at; next.from = top.n; heap.push({ n: node.links[l][0], max: -at }); }
-            }
-        }
-        return far;
-    }
-    // From the point farthest from the edges, the farthest point is one end; the farthest from that is the other.
-    var start = 0;
-    for (i = 1; i < nodes.length; i++) if (nodes[i].r2 > nodes[start].r2) start = i;
-    var spine = [], end = measure(measure(start));
-    for (i = end; i >= 0; i = nodes[i].from) spine.push({ x: nodes[i].x, y: nodes[i].y, at: nodes[i].at });
-    return spine.reverse();
-}
-
-/**
- * Finds the middle of a shape's medial axis: the point halfway along its spine. If that is too
- * close to the shape's edge (see selective_min_clearance), the nearest point along the spine
- * that has enough room is used, or failing that the pole of inaccessibility.
- *
- * The widest point of the medial axis isn't used, because that is the pole of inaccessibility.
- *
- * @param {Rings} rings - the shape's outlines
- * @param {Pole} pole - the shape's pole of inaccessibility
- * @returns {Pole} the point, with replaced = true if it isn't the halfway point
- */
-function medialPoint(rings, pole) {
-    var spine = medialSpine(rings), used = labeledRings(rings), need = selective_min_clearance * pole.distance, i;
-    if (spine.length) {
-        var half = spine[spine.length - 1].at / 2, x = spine[0].x, y = spine[0].y;
-        for (i = 1; i < spine.length; i++) {
-            if (spine[i].at < half) continue;
-            var a = spine[i - 1], b = spine[i], t = b.at > a.at ? (half - a.at) / (b.at - a.at) : 0;
-            x = a.x + (b.x - a.x) * t;
-            y = a.y + (b.y - a.y) * t;
-            break;
-        }
-        var d = pointToPolygonDist(x, y, used);
-        if (d > 0 && d >= need) return { x: x, y: y, distance: d };
-        spine.sort(function (p, q) { return Math.abs(p.at - half) - Math.abs(q.at - half); });
-        for (i = 0; i < spine.length; i++) {
-            d = pointToPolygonDist(spine[i].x, spine[i].y, used);
-            if (d > 0 && d >= need) return { x: spine[i].x, y: spine[i].y, distance: d, replaced: true };
-        }
-    }
-    pole.replaced = true;
-    return pole;
-}
-
-// ---- Straight skeleton ----
-var SKELETON_CORNERS = 80;   // most corners kept when an outline is simplified first: more is slower
-
-/**
- * Turns an outline, if needed, so that the inside of its polygon is always on the same side.
- *
- * @param {Point[]} ring - the outline
- * @param {boolean} hole - true if it is a hole
- * @returns {Point[]} the outline, or a reversed copy
- */
-function orientRing(ring, hole) {
-    var area = 0;
-    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) area += (ring[j][0] - ring[0][0]) * (ring[i][1] - ring[0][1]) - (ring[i][0] - ring[0][0]) * (ring[j][1] - ring[0][1]);
-    return (area > 0) === !hole ? ring : ring.slice(0).reverse();
-}
-
-/**
- * Simplifies an outline: leaves out points that are within a set distance of the line joining
- * the points kept on either side (the Douglas-Peucker method).
- *
- * @param {Point[]} ring - the outline
- * @param {number} tolerance - the distance
- * @returns {Point[]} the simplified outline
- */
-function simplifyRing(ring, tolerance) {
-    var n = ring.length, far = 0, farD = -1, i, d, keep = [], out = [];
-    for (i = 1; i < n; i++) {
-        d = Math.pow(ring[i][0] - ring[0][0], 2) + Math.pow(ring[i][1] - ring[0][1], 2);
-        if (d > farD) { farD = d; far = i; }
-    }
-    keep[0] = keep[far] = true;
-    var spans = [[0, far], [far, n]];
-    while (spans.length) {
-        var s = spans.pop(), a = ring[s[0]], b = ring[s[1] % n], best = -1, at = -1;
-        for (i = s[0] + 1; i < s[1]; i++) {
-            d = segDistSq(ring[i][0], ring[i][1], a, b);
-            if (d > best) { best = d; at = i; }
-        }
-        if (at >= 0 && best > tolerance * tolerance) { keep[at] = true; spans.push([s[0], at], [at, s[1]]); }
-    }
-    for (i = 0; i < n; i++) if (keep[i]) out.push(ring[i]);
-    return out;
-}
-
-/**
- * Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the
- * outline as every side moves inward at the same speed; the peak is the last place left when
- * the outline has shrunk to nothing. It is like the highest point of a roof over the shape.
- *
- * The outline is simplified first. If the shape has several polygons, only the largest is used.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {Object|null} the peak as { x, y, height }, where height is how far the sides had
- *   moved; null if it could not be found
- */
-function skeletonPeak(rings) {
-    var poly = splitPolygons(rings)[0], i, k, nodes = [], peak = null, now = 0;
-    if (!poly || !(poly.area > 0)) return null;
-    var size = Math.sqrt(poly.area), tolerance = size * 0.003, tiny = size * 1e-9, simple, count;
-    do {
-        simple = [];
-        count = 0;
-        for (k = 0; k < poly.rings.length; k++) {
-            var s = simplifyRing(orientRing(poly.rings[k], k > 0), tolerance);
-            if (s.length < 3) continue;
-            simple.push(s);
-            count += s.length;
-        }
-        tolerance *= 1.3;
-    } while (count > SKELETON_CORNERS);
-    // Each node is a corner, and holds the direction of the side that starts there.
-    for (k = 0; k < simple.length; k++) {
-        var first = nodes.length, m = simple[k].length;
-        for (i = 0; i < m; i++) {
-            var a = simple[k][i], b = simple[k][(i + 1) % m], len = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2)) || 1;
-            nodes.push({ x: a[0], y: a[1], dx: (b[0] - a[0]) / len, dy: (b[1] - a[1]) / len });
-        }
-        for (i = 0; i < m; i++) { nodes[first + i].next = nodes[first + (i + 1) % m]; nodes[first + i].prev = nodes[first + (i + m - 1) % m]; }
-    }
-    /**
-     * Takes a corner out of its outline.
-     *
-     * @param {Object} v - the corner
-     */
-    function drop(v) { v.prev.next = v.next; v.next.prev = v.prev; v.gone = true; }
-    /**
-     * Tidies every outline after a change: removes sides that have shrunk to nothing and
-     * outlines that have vanished, then works out how each corner moves.
-     */
-    function tidy() {
-        var i, v, live = [], seen = [];
-        for (i = 0; i < nodes.length; i++) nodes[i].seen = false;
-        for (i = 0; i < nodes.length; i++) {
-            v = nodes[i];
-            if (v.gone || v.seen) continue;
-            var start, n, u = v, changed, round, ended = false;
-            do { u.seen = true; u = u.next; } while (u !== v);
-            do {
-                changed = false;
-                for (n = 1, u = v; u.next !== v; n++) {
-                    var w = u.next;
-                    if (Math.abs(w.x - u.x) > tiny || Math.abs(w.y - u.y) > tiny) { u = w; continue; }
-                    u.dx = w.dx; u.dy = w.dy;      // this side is gone: the next one starts here
-                    drop(w);
-                    n--;
-                }
-                if (n > 1 && Math.abs(v.x - u.x) <= tiny && Math.abs(v.y - u.y) <= tiny) {
-                    u.dx = v.dx; u.dy = v.dy;
-                    drop(v);
-                    v = u;
-                    n--;
-                }
-                // Flat now? Then it has vanished into a line: end at the middle of that line.
-                var area = 0, around = 0, sharp = v, least = 2;
-                start = u = v;
-                do {
-                    area += (u.x - v.x) * (u.next.y - v.y) - (u.next.x - v.x) * (u.y - v.y);
-                    around += Math.sqrt(Math.pow(u.next.x - u.x, 2) + Math.pow(u.next.y - u.y, 2));
-                    round = u.prev.dx * u.dx + u.prev.dy * u.dy;
-                    if (round < least) { least = round; sharp = u; }
-                    u = u.next;
-                } while (u !== start);
-                if (n < 3 || Math.abs(area) < size * size * 1e-9) {
-                    var left = around / 4, step;
-                    for (u = sharp; ; u = u.next) {
-                        step = Math.sqrt(Math.pow(u.next.x - u.x, 2) + Math.pow(u.next.y - u.y, 2));
-                        if (step >= left || u.next === sharp) break;
-                        left -= step;
-                    }
-                    step = step ? Math.min(1, left / step) : 0;
-                    peak = { x: u.x + (u.next.x - u.x) * step, y: u.y + (u.next.y - u.y) * step, height: now };
-                    u = start;
-                    do { u.gone = true; u = u.next; } while (u !== start);
-                    ended = true;
-                } else if (least < -1 + 1e-9) {    // folded back on itself: cut the spike off
-                    var p = sharp.prev, after = sharp.next;
-                    if (Math.pow(sharp.x - p.x, 2) + Math.pow(sharp.y - p.y, 2) < Math.pow(after.x - sharp.x, 2) + Math.pow(after.y - sharp.y, 2)) { p.dx = sharp.dx; p.dy = sharp.dy; }
-                    drop(sharp);
-                    v = p;
-                    changed = true;
-                }
-            } while (changed);
-            if (ended) continue;
-            do {
-                var q = u.prev, share = 1 + q.dx * u.dx + q.dy * u.dy;
-                u.wx = -(q.dy + u.dy) / share;
-                u.wy = (q.dx + u.dx) / share;
-                u.inward = q.dx * u.dy - q.dy * u.dx < -1e-12;
-                live.push(u);
-                u = u.next;
-            } while (u !== start);
-        }
-        nodes = live;
-    }
-    tidy();
-    for (var guard = 0; nodes.length && guard < 1000; guard++) {
-        // What happens next: a side shrinks to nothing, or an inward corner meets another side.
-        var soon = Infinity, hit = null, side = null, t;
-        for (i = 0; i < nodes.length; i++) {
-            var v = nodes[i], u = v.next;
-            v.length = (u.x - v.x) * v.dx + (u.y - v.y) * v.dy;
-            v.grow = (u.wx - v.wx) * v.dx + (u.wy - v.wy) * v.dy;
-            if (v.grow < -1e-12) { t = Math.max(0, -v.length / v.grow); if (t < soon) soon = t; }
-        }
-        for (i = 0; i < nodes.length; i++) {
-            var c = nodes[i];
-            if (!c.inward) continue;
-            for (k = 0; k < nodes.length; k++) {
-                var e = nodes[k], rate = c.wy * e.dx - c.wx * e.dy - 1;
-                if (rate > -1e-12) continue;
-                var away = (c.y - e.y) * e.dx - (c.x - e.x) * e.dy;
-                if (away < -tiny || (t = Math.max(0, away) / -rate) >= soon || e === c || e === c.prev) continue;
-                var along = (c.x - e.x + (c.wx - e.wx) * t) * e.dx + (c.y - e.y + (c.wy - e.wy) * t) * e.dy;
-                if (along < -tiny || along > e.length + e.grow * t + tiny) continue;
-                soon = t; hit = c; side = e;
-            }
-        }
-        if (soon === Infinity) break;
-        now += soon;
-        for (i = 0; i < nodes.length; i++) { nodes[i].x += nodes[i].wx * soon; nodes[i].y += nodes[i].wy * soon; }
-        if (hit) {
-            // The corner cuts the side in two, which splits the outline (or joins a hole to it).
-            var twin = { x: hit.x, y: hit.y, dx: hit.dx, dy: hit.dy, next: hit.next, prev: side }, end = side.next;
-            hit.next.prev = twin;
-            hit.dx = side.dx; hit.dy = side.dy;
-            hit.next = end;
-            end.prev = hit;
-            side.next = twin;
-            nodes.push(twin);
-        }
-        tidy();
-    }
-    return peak;
-}
-
-/**
- * Finds a shape's straight skeleton point: the peak of its straight skeleton. If that is too
- * close to the shape's edge (see selective_min_clearance), the pole of inaccessibility is used.
- *
- * @param {Rings} rings - the shape's outlines
- * @param {Pole} pole - the shape's pole of inaccessibility
- * @returns {Pole} the point, with replaced = true if it is the pole instead
- */
-function skeletonPoint(rings, pole) {
-    var peak = skeletonPeak(rings), d = peak ? pointToPolygonDist(peak.x, peak.y, labeledRings(rings)) : -1;
-    if (d > 0 && d >= selective_min_clearance * pole.distance) return { x: peak.x, y: peak.y, distance: d };
-    pole.replaced = true;
-    return pole;
-}
-
-// ---- Constrained Delaunay triangulation ----
-
-/**
- * Divides a shape into triangles that use only its own corners and never cross its outline,
- * and are otherwise as close to even-sided as possible (a constrained Delaunay triangulation).
- * If the shape has several polygons, only the largest is used.
- *
- * @param {Rings} rings - the shape's outlines
- * @returns {Object[]} the triangles inside the shape as { x, y, area }: the center and area of each
- */
-function shapeTriangles(rings) {
-    var poly = splitPolygons(rings)[0], pts = [], sides = [], i, k, out = [];
-    if (!poly || !(poly.area > 0)) return out;
-    var size = Math.sqrt(poly.area), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (k = 0; k < poly.rings.length; k++) {
-        var ring = orientRing(poly.rings[k], k > 0), first = pts.length, last = null;
-        for (i = 0; i < ring.length; i++) {
-            var x = ring[i][0], y = ring[i][1];
-            // Points almost on top of each other count as one: rounding can leave an outline's
-            // last point just past its first, which would make the outline cross itself.
-            if (last && Math.abs(last[0] - x) + Math.abs(last[1] - y) < size * 1e-4 ||
-                i && i === ring.length - 1 && Math.abs(ring[0][0] - x) + Math.abs(ring[0][1] - y) < size * 1e-4) continue;
-            last = ring[i];
-            // Nudged very slightly, as exactly lined-up points make the triangulation ambiguous.
-            pts.push({ x: x + size * 1e-7 * Math.sin(pts.length * 12.9898), y: y + size * 1e-7 * Math.sin(pts.length * 78.233) });
-            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
-            y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-        }
-        for (i = first; i < pts.length; i++) sides.push([i, i + 1 < pts.length ? i + 1 : first]);
-    }
-    // Four points well outside, so that every side of the shape has triangles on both sides.
-    var w = x1 - x0, h = y1 - y0, near = [], fixed = {};
-    pts.push({ x: x0 - w, y: y0 - h * 1.1 }, { x: x1 + w * 1.1, y: y0 - h }, { x: x1 + w, y: y1 + h * 1.2 }, { x: x0 - w * 1.2, y: y1 + h });
-    /**
-     * Tells which side of a line a point is on.
-     *
-     * @param {number} a - index of the line's first point
-     * @param {number} b - index of its second point
-     * @param {number} c - index of the point
-     * @returns {number} above 0 if c is on the inner side of a to b, below 0 if on the other
-     */
-    function turn(a, b, c) {
-        return (pts[b].x - pts[a].x) * (pts[c].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[c].x - pts[a].x);
-    }
-    /**
-     * Swaps the shared side of two triangles for the other diagonal of the four-sided figure
-     * they make.
-     *
-     * @param {number} a - index of one end of the shared side
-     * @param {number} b - index of its other end
-     * @param {number} c - index of the third point of the triangle on one side
-     * @param {number} d - index of the third point of the triangle on the other side
-     */
-    function flip(a, b, c, d) {
-        delete near[a][b];
-        delete near[b][a];
-        near[a][d] = c; near[d][c] = a; near[c][a] = d;
-        near[d][b] = c; near[b][c] = d; near[c][d] = b;
-    }
-    // near[a][b] is the third point of the triangle on the inner side of the line a to b.
-    for (i = 0; i < pts.length; i++) near.push({});
-    var tris = delaunayTriangles(pts);
-    for (i = 0; i < tris.length; i++) {
-        var v = tris[i].v, a = v[0], b = v[1], c = v[2];
-        if (turn(a, b, c) < 0) { b = v[2]; c = v[1]; }
-        near[a][b] = c; near[b][c] = a; near[c][a] = b;
-    }
-    // Put in any side of the outline that is missing, by flipping the lines that cross it.
-    for (k = 0; k < sides.length; k++) {
-        a = sides[k][0]; b = sides[k][1];
-        fixed[a + '_' + b] = fixed[b + '_' + a] = true;
-        if (near[a][b] !== undefined || near[b][a] !== undefined) continue;
-        var crossing = [], p = -1, q = -1, z, d;
-        for (var key in near[a]) {
-            if (!near[a].hasOwnProperty(key)) continue;
-            p = +key; q = near[a][key];
-            if (turn(a, b, p) <= 0 && turn(a, b, q) > 0 && turn(p, q, b) <= 0) break;
-            p = -1;
-        }
-        for (i = 0; p >= 0 && i < pts.length; i++) {
-            crossing.push([p, q]);
-            z = near[q][p];
-            if (z === undefined || z === b) break;
-            if (turn(a, b, z) > 0) q = z; else p = z;
-        }
-        for (i = crossing.length * crossing.length * 10 + 50; crossing.length && i > 0; i--) {
-            var line = crossing.shift();
-            p = line[0]; q = line[1]; c = near[p][q]; d = near[q][p];
-            if (c === undefined || d === undefined) continue;
-            if (!(turn(c, d, p) * turn(c, d, q) < 0)) { crossing.push(line); continue; }
-            flip(p, q, c, d);
-            if (c !== a && c !== b && d !== a && d !== b && (turn(a, b, c) > 0) !== (turn(a, b, d) > 0)) crossing.push([c, d]);
-        }
-    }
-    // Even the triangles out again, leaving the outline alone.
-    var todo = [];
-    for (i = 0; i < pts.length; i++) for (var o in near[i]) if (near[i].hasOwnProperty(o) && i < +o) todo.push([i, +o]);
-    for (i = pts.length * 60; todo.length && i > 0; i--) {
-        var l = todo.pop();
-        p = l[0]; q = l[1]; c = near[p][q]; d = near[q][p];
-        if (c === undefined || d === undefined || fixed[p + '_' + q]) continue;
-        // Is d inside the circle through p, q and c?
-        var D = pts[d], px = pts[p].x - D.x, py = pts[p].y - D.y, qx = pts[q].x - D.x, qy = pts[q].y - D.y, cx = pts[c].x - D.x, cy = pts[c].y - D.y;
-        var pl = px * px + py * py, ql = qx * qx + qy * qy, cl = cx * cx + cy * cy;
-        if (px * (qy * cl - ql * cy) - py * (qx * cl - ql * cx) + pl * (qx * cy - qy * cx) <= size * size * size * size * 1e-14) continue;
-        if (!(turn(c, d, p) * turn(c, d, q) < 0)) continue;
-        flip(p, q, c, d);
-        todo.push([p, d], [d, q], [q, c], [c, p]);
-    }
-    // The triangles inside are those that can be reached from the outline without crossing it.
-    var seen = {}, open = sides.slice(0);
-    while (open.length) {
-        var from = open.pop();
-        a = from[0]; b = from[1]; c = near[a][b];
-        if (c === undefined || seen[a + '_' + b]) continue;
-        seen[a + '_' + b] = seen[b + '_' + c] = seen[c + '_' + a] = true;
-        out.push({ x: (pts[a].x + pts[b].x + pts[c].x) / 3, y: (pts[a].y + pts[b].y + pts[c].y) / 3, area: turn(a, b, c) / 2 });
-        if (!fixed[b + '_' + c]) open.push([c, b]);
-        if (!fixed[c + '_' + a]) open.push([a, c]);
-    }
-    return out;
-}
-
-/**
- * Finds a shape's triangulation point: the center of the largest triangle in its constrained
- * Delaunay triangulation. If that is too close to the shape's edge (see
- * selective_min_clearance), the next largest with enough room is used, or failing that the
- * pole of inaccessibility.
- *
- * @param {Rings} rings - the shape's outlines
- * @param {Pole} pole - the shape's pole of inaccessibility
- * @returns {Pole} the point, with replaced = true if it isn't in the largest triangle
- */
-function trianglePoint(rings, pole) {
-    var tris = shapeTriangles(rings), used = labeledRings(rings);
-    tris.sort(function (a, b) { return b.area - a.area; });
-    for (var i = 0; i < tris.length; i++) {
-        var d = pointToPolygonDist(tris[i].x, tris[i].y, used);
-        if (d > 0 && d >= selective_min_clearance * pole.distance) {
-            var point = { x: tris[i].x, y: tris[i].y, distance: d };
-            if (i) point.replaced = true;
-            return point;
-        }
-    }
-    pole.replaced = true;
-    return pole;
-}
-
-/**
- * Finds a shape's label point with the chosen method, using only its largest polygon when
- * prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole
- * of inaccessibility where the midpoint is outside the shape or too close to its edge (see
- * selective_min_clearance). The hybrid method then uses the nearest suitable point to the
- * midpoint on the line between the two instead (see pointTowardPole). The medial method uses
- * the middle of the shape's medial axis (see medialPoint). The weighted method uses a point part
- * of the way along the line from there to the pole, or the medial method's choice if any of the
- * line is unsuitable (see pointAlongLine). The skeleton method uses the peak of the shape's
- * straight skeleton (see skeletonPoint) and the triangles method the largest triangle of its
- * constrained Delaunay triangulation (see trianglePoint). The midpoint method uses the midpoint
- * as it is, even if it is outside the shape.
- *
- * @param {Rings} rings - the shape's outlines
- * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted', 'midpoint',
- *   'medial', 'skeleton' or 'triangles'
- * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
- * @returns {Pole} the label point, with replaced = true if the method's first choice
- *   was unsuitable, so another point was used
- */
-function labelPole(rings, precision, method, weight) {
-    if (method === 'midpoint') return shapeMidpoint(rings) || labelPole(rings, precision);
-    if (method === 'medial') return medialPoint(rings, labelPole(rings, precision));
-    if (method === 'skeleton') return skeletonPoint(rings, labelPole(rings, precision));
-    if (method === 'triangles') return trianglePoint(rings, labelPole(rings, precision));
-    if (method === 'weighted') {
-        var end = labelPole(rings, precision), start = medialPoint(rings, end);
-        var along = pointAlongLine(start, end, rings, weight), spot = along || start;
-        spot.replaced = !along;
-        return spot;
-    }
-    if (method === 'selective' || method === 'hybrid') {
-        var mid = shapeMidpoint(rings), inside = !!mid && mid.distance > 0;
-        var pole = labelPole(rings, precision);
-        if (inside && mid.distance >= selective_min_clearance * pole.distance) return mid;
-        var point = mid && method === 'hybrid' ? pointTowardPole(mid, pole, rings) : pole;
-        point.replaced = true;
-        return point;
-    }
-    return polylabel(labeledRings(rings), precision);
-}
-
-/**
- * Finds a shape's label point once and remembers it, so an automated batch doesn't search
- * again.
- *
- * @param {Shape} shape - the shape that keeps the result
- * @param {Rings} rings - the outlines to use
- * @param {number} precision - see polylabel
- * @param {string} [method='pole'] - 'pole', 'selective', 'hybrid', 'weighted', 'midpoint',
- *   'medial', 'skeleton' or 'triangles'
- * @param {number} [weight] - weighted only: how far along the line, 0 to 100 percent
- * @returns {Pole} the label point
- */
-function shapePole(shape, rings, precision, method, weight) {
-    var m = shape.poleMemo;
-    if (m && m.rings === rings && m.method === method && m.weight === weight && Math.abs(m.precision / precision - 1) < 1e-6) return m.pole;
-    var pole = labelPole(rings, precision, method, weight);
-    shape.poleMemo = { rings: rings, precision: precision, method: method, weight: weight, pole: pole };
-    return pole;
-}
-/**
- * Tests whether a point is inside a shape, allowing for holes.
- *
- * Is the point inside the rings (even-odd)? Much quicker than the distance.
- *
- * @param {number} x - point x
- * @param {number} y - point y
- * @param {Rings} rings - the shape's outlines
- * @returns {boolean} true if inside
- */
-function insideRings(x, y, rings) {
-    var inside = false;
-    for (var k = 0; k < rings.length; k++) if (ringContains(rings[k], x, y)) inside = !inside;
-    return inside;
-}
-
-/**
- * Tests whether a point is inside a single ring.
- *
- * @param {Ring} ring - an array of [x, y] points
- * @param {number} x - point x
- * @param {number} y - point y
- * @returns {boolean} true if inside
- */
-function ringContains(ring, x, y) {
-    var inside = false;
-    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        var a = ring[i], b = ring[j];
-        if ((a[1] > y) !== (b[1] > y) && (x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])) inside = !inside;
-    }
-    return inside;
 }
 
 /**
@@ -3271,130 +3352,141 @@ function resolveLabelsOnce(items, o, order) {
     }
 }
 
-// ---- styles ----
+// ============================================================================
+// Building the exported SVG
+// ============================================================================
 
 /**
- * Reads a color setting: black, white, or a hex value with three or six digits. Throws an
- * error for anything else.
+ * Makes the name that ties a path to its label and leader, such as "geoid-0646" or
+ * "range-28-39-41-47".
  *
- * @param {string} s - the setting
- * @returns {number[]} [red, green, blue], each 0 to 255
- * @throws {Error} if the setting isn't a color
+ * The key that ties a path to its label(s) and leader line: used as a class in
+ * the CSS export and as the item name in Illustrator. "geoid-0646" for a
+ * district, "range-28-39-41-47" for a range (from its original NAMELSAD).
+ *
+ * @param {Shape} shape - an SVG shape
+ * @returns {string} the key
  */
-function parseColor(s) {
-    var named = { black: '000000', white: 'ffffff' };
-    var v = String(s).replace(/^\s+|\s+$/g, '').toLowerCase();
-    if (named[v]) v = named[v];
-    v = v.replace(/^#/, '');
-    if (/^[0-9a-f]{3}$/.test(v)) v = v.charAt(0) + v.charAt(0) + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2);
-    if (!/^[0-9a-f]{6}$/.test(v)) throw new Error('Not a color: ' + s);
-    return [parseInt(v.substr(0, 2), 16), parseInt(v.substr(2, 2), 16), parseInt(v.substr(4, 2), 16)];
+function parentKey(shape) {
+    if (shape.geoid !== null && shape.geoid !== undefined) return 'geoid-' + String(shape.geoid).replace(/[^A-Za-z0-9_-]/g, '_');
+    return 'range-' + String(shape.attr || '').replace(/[^0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
 /**
- * Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt map, at least
- * 0.45 pt), and twice that for the selected district so its outline stands out.
+ * Escapes the characters that have a meaning in XML.
  *
- * @param {number} mapWidthPt - the map's width in points
- * @returns {Object} { def, sel } in points
+ * @param {string} s - any text
+ * @returns {string} text that is safe in an element or attribute
  */
-function autoStrokeWidths(mapWidthPt) {
+function escapeXml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * Formats a number for the SVG, with at most two decimals.
+ *
+ * @param {number} v - the number
+ * @returns {string} the text
+ */
+function fmt(v) { return String(Math.round(v * 100) / 100); }
+
+/**
+ * Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole
+ * dots, styled only through classes. Its size is in points, the same as the map in
+ * Illustrator, with y running down.
+ *
+ * @param {ExportData} o - the drawing's contents
+ * @returns {string} the SVG file's text
+ */
+function buildClassedSvg(o) {
+    var s = o.scale, b = o.box, w = (b.maxX - b.minX) * s, h = (b.maxY - b.minY) * s, out = [], i, j, k;
     /**
-     * Limits a number to a range. No code calls it at present.
+     * Converts a source x coordinate to the exported SVG.
      *
-     * @param {number} v - the number
-     * @param {number} lo - lowest allowed
-     * @param {number} hi - highest allowed
-     * @returns {number} the limited number
+     * @param {number} x - x in SVG units
+     * @returns {string} x in points, formatted
      */
-    function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+    function X(x) { return fmt((x - b.minX) * s); }
     /**
-     * Rounds a width to the nearest 0.05 pt.
+     * Converts a source y coordinate to the exported SVG.
      *
-     * @param {number} v - the width
-     * @returns {number} the rounded width
+     * @param {number} y - y in SVG units
+     * @returns {string} y in points, formatted
      */
-    function round(v) { return Math.round(v * 20) / 20; } // nearest 0.05 pt
-    // No upper limit: borders keep the same weight relative to the map, however
-    // large Illustrator made it on import.
-    var def = round(Math.max(0.45, mapWidthPt / 1200));
-    return { def: def, sel: round(def * 2) };
-}
-
-/**
- * Works out the 'auto' sizes from the map's width, so labels look the same at any map size.
- *
- * 'auto' sizes that grow with the map, so labels read the same whatever size
- * Illustrator gave the map when it opened the SVG (FME SVGs often open several
- * thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
- * 1.5 pt dot and 0.25 pt polylabel precision. The PNG gets png_width_px pixels.
- *
- * @param {number} mapWidthPt - the map's width in points
- * @param {number} pngWidthPx - wanted PNG width in pixels
- * @returns {Object} { font, dot, precision } in points and pngScale in percent
- */
-function autoLabelSizes(mapWidthPt, pngWidthPx) {
-    var k = mapWidthPt / 600;
+    function Y(y) { return fmt((y - b.minY) * s); }
     /**
-     * Rounds a size to a multiple of a step, and to at least one step.
+     * Writes an element's data-geoid and data-name attributes, if it has those values.
      *
-     * @param {number} v - the size
-     * @param {number} step - the step
-     * @returns {number} the rounded size
+     * @param {Object} it - an item with geoid and name
+     * @returns {string} the attributes, or ''
      */
-    function r(v, step) { return Math.max(step, Math.round(v / step) * step); }
-    return {
-        font: r(12.75 * k, 0.5),
-        dot: r(1.5 * k, 0.1),
-        precision: Math.max(0.01, 0.25 * k),
-        pngScale: Math.max(10, Math.min(776, Math.round(pngWidthPx / mapWidthPt * 100)))
-    };
-}
-
-/**
- * Resolves a size setting. Zero, negative and invalid values count as 'auto'.
- *
- * @param {string|number} setting - 'auto' or a number
- * @param {number} auto - the value 'auto' stands for
- * @returns {number} the size
- */
-function sizeFrom(setting, auto) {
-    if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
-    var v = parseFloat(setting);
-    return isNaN(v) || v <= 0 ? auto : v;
-}
-
-/**
- * Resolves a border width setting. Unlike sizeFrom, it accepts 0 (no border).
- *
- * @param {string|number} setting - 'auto' or a number
- * @param {number} auto - the value 'auto' stands for
- * @returns {number} the width in points
- */
-function strokeWidthFrom(setting, auto) {
-    if (setting === 'auto' || setting === null || setting === undefined || setting === '') return auto;
-    var n = parseFloat(setting);
-    return isNaN(n) ? auto : n;
-}
-
-/**
- * Finds the SVG shape that a document path came from, by comparing bounds.
- *
- * @param {Bounds} gb - the path's bounds [left, top, right, bottom]
- * @param {Bounds[]} shapeBounds - every shape's bounds in document points
- * @param {number} tol - largest difference allowed on any side
- * @returns {number} the shape's index, or -1
- */
-function matchShape(gb, shapeBounds, tol) {
-    var best = -1, bestErr = Infinity;
-    for (var i = 0; i < shapeBounds.length; i++) {
-        var b = shapeBounds[i], worst = 0;
-        for (var k = 0; k < 4; k++) worst = Math.max(worst, Math.abs(b[k] - gb[k]));
-        if (worst <= tol && worst < bestErr) { bestErr = worst; best = i; }
+    function dataAttrs(it) {
+        return (it.geoid ? ' data-geoid="' + escapeXml(it.geoid) + '"' : '') + (it.name ? ' data-name="' + escapeXml(it.name) + '"' : '');
     }
-    return best;
+    out.push('<?xml version="1.0" encoding="UTF-8"?>');
+    // No fixed width/height: the viewBox sets the drawing's coordinates (points)
+    // and the SVG scales to its container, centered, without distortion.
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + fmt(w) + ' ' + fmt(h) + '" preserveAspectRatio="xMidYMid meet">');
+    if (o.title) out.push('  <title>' + escapeXml(o.title) + '</title>');
+    out.push('  <style>\n    ' + buildCss(o.css) + '\n  </style>');
+    out.push('  <g id="districts">');
+    for (i = 0; i < o.paths.length; i++) {
+        var p = o.paths[i], d = '';
+        for (j = 0; j < p.rings.length; j++) {
+            var ring = p.rings[j];
+            for (k = 0; k < ring.length; k++) d += (k ? 'L' : 'M') + X(ring[k][0]) + ',' + Y(ring[k][1]);
+            d += 'Z';
+        }
+        out.push('    <path class="' + p.classes + '"' + dataAttrs(p) + ' d="' + d + '"/>');
+    }
+    out.push('  </g>');
+    if (o.leaders && o.leaders.length) {
+        // Leader lines: from a shifted label's box to its path's pole, below the labels.
+        out.push('  <g id="leaders">');
+        for (i = 0; i < o.leaders.length; i++) {
+            var ld = o.leaders[i];
+            out.push('    <line class="' + ld.classes + '" x1="' + X(ld.x1) + '" y1="' + Y(ld.y1) + '" x2="' + X(ld.x2) + '" y2="' + Y(ld.y2) + '"/>');
+        }
+        out.push('  </g>');
+    }
+    if (o.markers && o.markers.length) {
+        // Dot marking a selected district that sits inside a range (its path isn't
+        // drawn); its leader runs from the dot's center to the label.
+        out.push('  <g id="markers">');
+        for (i = 0; i < o.markers.length; i++) {
+            var mk = o.markers[i];
+            out.push('    <circle class="' + mk.classes + '"' + dataAttrs(mk) + ' cx="' + X(mk.x) + '" cy="' + Y(mk.y) + '" r="' + fmt(mk.r) + '"/>');
+        }
+        out.push('  </g>');
+    }
+    out.push('  <g id="labels">');
+    for (i = 0; i < o.labels.length; i++) {
+        var l = o.labels[i], x = X(l.x), y = Y(l.y);
+        if (l.lines.length === 1) {
+            out.push('    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">' + escapeXml(l.lines[0]) + '</text>');
+        } else {
+            // Lines centered on the pole, 1.2em apart.
+            var t = '    <text class="' + l.classes + '"' + dataAttrs(l) + ' x="' + x + '" y="' + y + '">';
+            for (j = 0; j < l.lines.length; j++) {
+                var dy = j === 0 ? -(l.lines.length - 1) * 0.6 : 1.2;
+                t += '<tspan x="' + x + '" dy="' + fmt(dy) + 'em">' + escapeXml(l.lines[j]) + '</tspan>';
+            }
+            out.push(t + '</text>');
+        }
+    }
+    out.push('  </g>');
+    if (o.dots && o.dots.length) {
+        out.push('  <g id="poles">');
+        for (i = 0; i < o.dots.length; i++) out.push('    <circle class="pole" cx="' + X(o.dots[i].x) + '" cy="' + Y(o.dots[i].y) + '" r="' + fmt(o.dots[i].r) + '"/>');
+        out.push('  </g>');
+    }
+    out.push('</svg>');
+    return out.join('\n');
 }
-// ==== POLYLABEL CORE END ====
+
+// ============================================================================
+// Running in Illustrator
+// ============================================================================
 
     if (app.documents.length === 0) { alert('Open the SVG in Illustrator first.'); return; }
     // Timing for the summary (see markTime); set first, as the helpers use them.
@@ -3534,7 +3626,7 @@ function matchShape(gb, shapeBounds, tol) {
 
     var black = new RGBColor(); black.red = 0; black.green = 0; black.blue = 0;
 
-    // Styles from the SETTINGS block.
+    // Styles from the Styling section.
     var autoWidths = autoStrokeWidths(ab[2] - ab[0]);
     // 'auto' font size, dot size, precision and PNG scale, from the map's width.
     var autoSizes = autoLabelSizes(ab[2] - ab[0], png_width_px);
@@ -3556,7 +3648,7 @@ function matchShape(gb, shapeBounds, tol) {
             stroke: rgb(selected_path_stroke_color),
             width: strokeWidthFrom(selected_path_stroke_width, autoWidths.sel)
         }
-    }; } catch (eStyle) { say('Check the SETTINGS block at the top of the script.\n' + eStyle.message); return; }
+    }; } catch (eStyle) { say('Check the Styling section near the top of the script.\n' + eStyle.message); return; }
     /**
      * Gets a label point method's name, for the summary.
      *

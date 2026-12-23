@@ -13,16 +13,23 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 
 **Sections**
 
+These follow the script's own sections. Settings has no functions. From "Inside a run" on, the functions are in the script's "Running in Illustrator" section.
+
 - [Illustrator functions used](#illustrator-functions-used)
 - [Types](#types)
 - [Running the script](#running-the-script)
-- [Finding the label point (polylabel)](#finding-the-label-point-polylabel)
+- [Styling](#styling)
+- [Combined algorithms](#combined-algorithms)
+- [Geographic midpoint algorithm](#geographic-midpoint-algorithm)
+- [Pole of inaccessibility algorithm](#pole-of-inaccessibility-algorithm)
+- [Medial axis algorithm](#medial-axis-algorithm)
+- [Straight skeleton algorithm](#straight-skeleton-algorithm)
+- [Constrained Delaunay triangulation algorithm](#constrained-delaunay-triangulation-algorithm)
+- [Common / Shared algorithm methods and functions](#common--shared-algorithm-methods-and-functions)
 - [Reading the SVG](#reading-the-svg)
-- [Label text and map layout](#label-text-and-map-layout)
+- [Label text](#label-text)
+- [Label placement: overlaps and leader lines](#label-placement-overlaps-and-leader-lines)
 - [Building the exported SVG](#building-the-exported-svg)
-- [Geometry helpers](#geometry-helpers)
-- [Placing the labels](#placing-the-labels)
-- [Colors, sizes and matching](#colors-sizes-and-matching)
 - [Inside a run](#inside-a-run)
 - [PNG check, text and timing](#png-check-text-and-timing)
 - [Working with the document's art](#working-with-the-documents-art)
@@ -31,7 +38,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 
 ## Illustrator functions used
 
-The script calls these functions, properties and constants from Illustrator and its script engine, ExtendScript. Names link to the community-maintained copy of Adobe's scripting guides at docsforadobe.dev. The calculation functions, in the sections from "Finding the label point" to "Colors, sizes and matching", use none of them.
+The script calls these functions, properties and constants from Illustrator and its script engine, ExtendScript. Names link to the community-maintained copy of Adobe's scripting guides at docsforadobe.dev. The calculation functions, in the sections from "Styling" to "Building the exported SVG", use none of them.
 
 The `#target illustrator` line at the top of the script is an ExtendScript [preprocessor directive](https://extendscript.docsforadobe.dev/extendscript-tools-features/preprocessor-directives/#target-name) that makes the script run in Illustrator.
 
@@ -393,7 +400,142 @@ An unnamed function that runs as soon as the script loads. Does one interactive 
 
 - **Illustrator:** [`File`](https://extendscript.docsforadobe.dev/file-system-access/file-object/), [`Window`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/), [`add() for controls`](https://extendscript.docsforadobe.dev/user-interface-tools/types-of-controls/), [`Window.show(), update(), close()`](https://extendscript.docsforadobe.dev/user-interface-tools/window-object/#show), [`File.open(), read(), write(), seek(), close()`](https://extendscript.docsforadobe.dev/file-system-access/file-object/#fileopen), [`alert()`](https://extendscript.docsforadobe.dev/extendscript-tools-features/user-notification-dialogs/#alert)
 
-## Finding the label point (polylabel)
+## Styling
+
+### `parseColor(s)`
+
+Reads a color setting: black, white, or a hex value with three or six digits. Throws an error for anything else.
+
+- `s` (string): the setting
+- **Returns** (number[]): [red, green, blue], each 0 to 255
+- **Throws** (Error): if the setting isn't a color
+
+### `hexColor(setting)`
+
+Converts a color setting to CSS form.
+
+- `setting` (string): a color (see parseColor)
+- **Returns** (string): such as "#7ea9d6"
+- **Throws** (Error): if the setting isn't a color
+
+### `autoStrokeWidths(mapWidthPt)`
+
+Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt map, at least 0.45 pt), and twice that for the selected district so its outline stands out.
+
+- `mapWidthPt` (number): the map's width in points
+- **Returns** (Object): { def, sel } in points
+
+### `clamp(v, lo, hi)`
+
+*Helper inside `autoStrokeWidths`.* Limits a number to a range. No code calls it at present.
+
+- `v` (number): the number
+- `lo` (number): lowest allowed
+- `hi` (number): highest allowed
+- **Returns** (number): the limited number
+
+### `round(v)`
+
+*Helper inside `autoStrokeWidths`.* Rounds a width to the nearest 0.05 pt.
+
+- `v` (number): the width
+- **Returns** (number): the rounded width
+
+### `autoLabelSizes(mapWidthPt, pngWidthPx)`
+
+Works out the 'auto' sizes from the map's width, so labels look the same at any map size.
+
+- `mapWidthPt` (number): the map's width in points
+- `pngWidthPx` (number): wanted PNG width in pixels
+- **Returns** (Object): { font, dot, precision } in points and pngScale in percent
+
+### `r(v, step)`
+
+*Helper inside `autoLabelSizes`.* Rounds a size to a multiple of a step, and to at least one step.
+
+- `v` (number): the size
+- `step` (number): the step
+- **Returns** (number): the rounded size
+
+### `sizeFrom(setting, auto)`
+
+Resolves a size setting. Zero, negative and invalid values count as 'auto'.
+
+- `setting` (string or number): 'auto' or a number
+- `auto` (number): the value 'auto' stands for
+- **Returns** (number): the size
+
+### `strokeWidthFrom(setting, auto)`
+
+Resolves a border width setting. Unlike sizeFrom, it accepts 0 (no border).
+
+- `setting` (string or number): 'auto' or a number
+- `auto` (number): the value 'auto' stands for
+- **Returns** (number): the width in points
+
+### `buildCss(css)`
+
+Builds the exported SVG's style block from the colors, widths and font settings.
+
+- `css` (CssSettings): the values to use
+- **Returns** (string): the CSS rules
+
+## Combined algorithms
+
+### `selectivePoint(rings, pole)`
+
+Selective: the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `farEnough`).
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (Pole): the label point, with replaced = true if it isn't the midpoint
+
+### `hybridPoint(rings, pole)`
+
+Hybrid: the geographic midpoint, or where that is unsuitable, the nearest suitable point to it on the line to the pole of inaccessibility (see `pointTowardPole`).
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (Pole): the label point, with replaced = true if it isn't the midpoint
+
+### `pointTowardPole(mid, pole, rings)`
+
+Finds the nearest point to a shape's midpoint that is inside the shape and far enough from its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough means at least `selective_min_clearance` times the pole's distance to the nearest edge.
+
+- `mid` (Pole): the midpoint
+- `pole` (Pole): the pole of inaccessibility
+- `rings` (Rings): the shape's outlines
+- **Returns** (Pole): the point
+
+### `weightedPoint(rings, pole, weight)`
+
+Weighted: a point part of the way from the medial axis point to the pole of inaccessibility, or the medial axis point where any of the line between them is unsuitable (see `pointAlongLine`).
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- `weight` (number): how far along the line, in percent: 0 = the medial axis point, 100 = the pole
+- **Returns** (Pole): the label point, with replaced = true if the line was unsuitable
+
+### `pointAlongLine(start, pole, rings, weight)`
+
+Finds a point part of the way along the straight line from a starting point to a shape's pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardPole` for what far enough means).
+
+- `start` (Pole): the starting point
+- `pole` (Pole): the pole of inaccessibility
+- `rings` (Rings): the shape's outlines
+- `weight` (number): how far along the line, in percent: 0 = the start, 100 = the pole
+- **Returns** (Pole or null): the point, or null if any part of the line is unsuitable
+
+## Geographic midpoint algorithm
+
+### `shapeMidpoint(rings)`
+
+Finds a shape's geographic midpoint: the center of its area on the map, its balance point. Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Pole or null): the midpoint, or null if the shape has no area. Its distance is negative if it lies outside the shape.
+
+## Pole of inaccessibility algorithm
 
 ### `polylabel(rings, precision)`
 
@@ -431,25 +573,6 @@ Makes a search cell with its signed distance and the best distance any point in 
 - `rings` (Rings): the shape's outlines
 - **Returns** (Cell): the cell
 
-### `pointToPolygonDist(x, y, rings)`
-
-Signed distance from a point to a shape's nearest edge: positive inside, negative outside.
-
-- `x` (number): point x
-- `y` (number): point y
-- `rings` (Rings): the shape's outlines
-- **Returns** (number): signed distance
-
-### `segDistSq(px, py, a, b)`
-
-Squared distance from a point to a line segment.
-
-- `px` (number): point x
-- `py` (number): point y
-- `a` (Point): segment start [x, y]
-- `b` (Point): segment end [x, y]
-- **Returns** (number): squared distance
-
 ### `centroidCell(rings)`
 
 Makes a cell at the centroid of the shape's largest ring, a good first guess for the search.
@@ -478,6 +601,221 @@ Adds a cell to the queue.
 Removes the cell with the highest max.
 
 - **Returns** (Cell): that cell
+
+## Medial axis algorithm
+
+### `medialPoint(rings, pole)`
+
+Finds the middle of a shape's medial axis: the point halfway along its spine. If that is too close to the shape's edge (see `selective_min_clearance`), the nearest point along the spine that has enough room is used, or failing that the pole of inaccessibility. The widest point of the medial axis isn't used, because that is the pole of inaccessibility.
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (Pole): the point, with replaced = true if it isn't the halfway point
+
+### `medialSpine(rings)`
+
+Finds the spine of a shape: the longest path along its medial axis. If the shape has several polygons, only the largest is used.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Object[]): the points of the spine in order, as { x, y, at }, where at is the distance from its start; empty if there is none
+
+### `measure(from)`
+
+*Helper inside `medialSpine`.* Measures the distance along the axis from one point to every other.
+
+- `from` (number): index of the starting point
+- **Returns** (number): index of the farthest point; each point's from and at are set
+
+### `outlineSamples(rings, count)`
+
+Places points evenly along a polygon's outlines, each linked to its neighbors. Outlines are followed in the direction that keeps the inside of the polygon on the same side.
+
+- `rings` (Rings): the polygon: its outline, then its holes
+- `count` (number): about how many points to place in all
+- **Returns** (Object[]): the points as { x, y, prev, next }, where prev and next are indexes
+
+## Straight skeleton algorithm
+
+### `skeletonPoint(rings, pole)`
+
+Finds a shape's straight skeleton point: the peak of its straight skeleton. If that is too close to the shape's edge (see `selective_min_clearance`), the pole of inaccessibility is used.
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (Pole): the point, with replaced = true if it is the pole instead
+
+### `skeletonPeak(rings)`
+
+Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the outline as every side moves inward at the same speed; the peak is the last place left when the outline has shrunk to nothing. The outline is simplified first. If the shape has several polygons, only the largest is used.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Object or null): the peak as { x, y, height }, where height is how far the sides had moved; null if it could not be found
+
+### `drop(v)`
+
+*Helper inside `skeletonPeak`.* Takes a corner out of its outline.
+
+- `v` (Object): the corner
+
+### `tidy()`
+
+*Helper inside `skeletonPeak`.* Tidies every outline after a change: removes sides that have shrunk to nothing and outlines that have vanished, then works out how each corner moves.
+
+### `simplifyRing(ring, tolerance)`
+
+Simplifies an outline: leaves out points that are within a set distance of the line joining the points kept on either side (the Douglas-Peucker method).
+
+- `ring` (Point[]): the outline
+- `tolerance` (number): the distance
+- **Returns** (Point[]): the simplified outline
+
+## Constrained Delaunay triangulation algorithm
+
+### `trianglePoint(rings, pole)`
+
+Finds a shape's triangulation point: the center of the largest triangle in its constrained Delaunay triangulation. If that is too close to the shape's edge (see `selective_min_clearance`), the next largest with enough room is used, or failing that the pole of inaccessibility.
+
+- `rings` (Rings): the shape's outlines
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (Pole): the point, with replaced = true if it isn't in the largest triangle
+
+### `shapeTriangles(rings)`
+
+Divides a shape into triangles that use only its own corners and never cross its outline, and are otherwise as close to even-sided as possible (a constrained Delaunay triangulation). If the shape has several polygons, only the largest is used.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Object[]): the triangles inside the shape as { x, y, area }: the center and area of each
+
+### `turn(a, b, c)`
+
+*Helper inside `shapeTriangles`.* Tells which side of a line a point is on.
+
+- `a` (number): index of the line's first point
+- `b` (number): index of its second point
+- `c` (number): index of the point
+- **Returns** (number): above 0 if c is on the inner side of a to b, below 0 if on the other
+
+### `flip(a, b, c, d)`
+
+*Helper inside `shapeTriangles`.* Swaps the shared side of two triangles for the other diagonal of the four-sided figure they make.
+
+- `a` (number): index of one end of the shared side
+- `b` (number): index of its other end
+- `c` (number): index of the third point of the triangle on one side
+- `d` (number): index of the third point of the triangle on the other side
+
+## Common / Shared algorithm methods and functions
+
+### `labelPole(rings, precision, method, weight)`
+
+Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. Each method has its own section above. The midpoint method uses the geographic midpoint as it is, even if it is outside the shape.
+
+- `rings` (Rings): the shape's outlines
+- `precision` (number): see polylabel
+- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted', 'midpoint', 'medial', 'skeleton' or 'triangles'
+- `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
+- **Returns** (Pole): the label point, with replaced = true if the method's first choice was unsuitable, so another point was used
+
+### `shapePole(shape, rings, precision, method, weight)`
+
+Finds a shape's label point once and remembers it, so an automated batch doesn't search again.
+
+- `shape` (Shape): the shape that keeps the result
+- `rings` (Rings): the outlines to use
+- `precision` (number): see polylabel
+- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted', 'midpoint', 'medial', 'skeleton' or 'triangles'
+- `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
+- **Returns** (Pole): the label point
+
+### `farEnough(point, pole)`
+
+Tells whether a point is inside its shape and far enough from its edges to be a label point: at least `selective_min_clearance` times as far as the pole of inaccessibility is.
+
+- `point` (Pole or null): the point, if there is one
+- `pole` (Pole): the shape's pole of inaccessibility
+- **Returns** (boolean): true if the point is suitable
+
+### `labeledRings(rings)`
+
+Gets the part of a shape that its label point is worked out from: the largest polygon when prefer_largest_polygon is on, otherwise the whole shape.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Rings): the outlines to use
+
+### `splitPolygons(rings)`
+
+Splits a shape into separate polygons, each with its own holes.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Object[]): the polygons as { rings, area }, largest first
+
+### `ringsArea(rings)`
+
+Adds up a shape's area, with holes subtracted.
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (number): the area
+
+### `ringContains(ring, x, y)`
+
+Tests whether a point is inside a single ring.
+
+- `ring` (Ring): an array of [x, y] points
+- `x` (number): point x
+- `y` (number): point y
+- **Returns** (boolean): true if inside
+
+### `insideRings(x, y, rings)`
+
+Tests whether a point is inside a shape, allowing for holes.
+
+- `x` (number): point x
+- `y` (number): point y
+- `rings` (Rings): the shape's outlines
+- **Returns** (boolean): true if inside
+
+### `orientRing(ring, hole)`
+
+Turns an outline, if needed, so that the inside of its polygon is always on the same side.
+
+- `ring` (Point[]): the outline
+- `hole` (boolean): true if it is a hole
+- **Returns** (Point[]): the outline, or a reversed copy
+
+### `pointToPolygonDist(x, y, rings)`
+
+Signed distance from a point to a shape's nearest edge: positive inside, negative outside.
+
+- `x` (number): point x
+- `y` (number): point y
+- `rings` (Rings): the shape's outlines
+- **Returns** (number): signed distance
+
+### `segDistSq(px, py, a, b)`
+
+Squared distance from a point to a line segment.
+
+- `px` (number): point x
+- `py` (number): point y
+- `a` (Point): segment start [x, y]
+- `b` (Point): segment end [x, y]
+- **Returns** (number): squared distance
+
+### `delaunayTriangles(pts)`
+
+Joins points into triangles whose surrounding circles hold no other point (a Delaunay triangulation), adding the points from left to right.
+
+- `pts` (Object[]): the points, each with x and y
+- **Returns** (Object[]): the triangles as { v, x, y, r2 }: the indexes of the three points, and the circle through them (its center and squared radius)
+
+### `triangle(a, b, c)`
+
+*Helper inside `delaunayTriangles`.* Makes a triangle and works out the circle through its corners.
+
+- `a` (number): index of the first point
+- `b` (number): index of the second point
+- `c` (number): index of the third point
+- **Returns** (Object or null): the triangle, or null if the points are in a line
 
 ## Reading the SVG
 
@@ -582,7 +920,32 @@ Splits path data into command letters and numbers.
 - `d` (string): the path's "d" attribute
 - **Returns** (Array.<(string or number)>): command letters as strings, numbers as numbers
 
-## Label text and map layout
+### `splitShapes(shapes, rangeSuffix)`
+
+Separates the map's paths from the hidden full set of districts, using the group whose id ends with the range suffix. Without such a group, every path is the map.
+
+- `shapes` (Shape[]): from readSvgPaths
+- `rangeSuffix` (string): ending of the map group's id
+- **Returns** (SplitShapes): the two sets of paths
+
+### `findSelected(split, geoid)`
+
+Finds the selected district on the map or, failing that, in the hidden group together with the range that contains it.
+
+- `split` (SplitShapes): from splitShapes
+- `geoid` (string): the selected GEOID
+- **Returns** (SelectedInfo or null): the district, or null if it isn't in the file
+
+### `matchShape(gb, shapeBounds, tol)`
+
+Finds the SVG shape that a document path came from, by comparing bounds.
+
+- `gb` (Bounds): the path's bounds [left, top, right, bottom]
+- `shapeBounds` (Bounds[]): every shape's bounds in document points
+- `tol` (number): largest difference allowed on any side
+- **Returns** (number): the shape's index, or -1
+
+## Label text
 
 ### `trimZeros(s)`
 
@@ -599,6 +962,15 @@ Makes label 2, the text for an unselected district, from the part of the name it
 - `re` (RegExp): the label 2 regex
 - `trim` (boolean): remove leading zeros
 - **Returns** (string or null): the label, or null if nothing matched
+
+### `label1From(value, re, trim)`
+
+Makes label 1, the selected district's text, in two parts so it can wrap.
+
+- `value` (string or null): the path's name attribute
+- `re` (RegExp): the label 1 regex
+- `trim` (boolean): remove leading zeros from the second part
+- **Returns** (Object or null): { first, second }, or null if nothing matched
 
 ### `rangeLabel(value, exclude)`
 
@@ -653,74 +1025,7 @@ Gets the district number from a GEOID by skipping the two state digits ("0646" g
 - `geoid` (string or null): the GEOID
 - **Returns** (number or null): the number, or null if there is none
 
-### `splitShapes(shapes, rangeSuffix)`
-
-Separates the map's paths from the hidden full set of districts, using the group whose id ends with the range suffix. Without such a group, every path is the map.
-
-- `shapes` (Shape[]): from readSvgPaths
-- `rangeSuffix` (string): ending of the map group's id
-- **Returns** (SplitShapes): the two sets of paths
-
-## Building the exported SVG
-
-### `escapeXml(s)`
-
-Escapes the characters that have a meaning in XML.
-
-- `s` (string): any text
-- **Returns** (string): text that is safe in an element or attribute
-
-### `hexColor(setting)`
-
-Converts a color setting to CSS form.
-
-- `setting` (string): a color (see parseColor)
-- **Returns** (string): such as "#7ea9d6"
-- **Throws** (Error): if the setting isn't a color
-
-### `fmt(v)`
-
-Formats a number for the SVG, with at most two decimals.
-
-- `v` (number): the number
-- **Returns** (string): the text
-
-### `buildCss(css)`
-
-Builds the exported SVG's style block from the colors, widths and font settings.
-
-- `css` (CssSettings): the values to use
-- **Returns** (string): the CSS rules
-
-### `buildClassedSvg(o)`
-
-Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole dots, styled only through classes. Its size is in points, the same as the map in Illustrator, with y running down.
-
-- `o` (ExportData): the drawing's contents
-- **Returns** (string): the SVG file's text
-
-### `X(x)`
-
-*Helper inside `buildClassedSvg`.* Converts a source x coordinate to the exported SVG.
-
-- `x` (number): x in SVG units
-- **Returns** (string): x in points, formatted
-
-### `Y(y)`
-
-*Helper inside `buildClassedSvg`.* Converts a source y coordinate to the exported SVG.
-
-- `y` (number): y in SVG units
-- **Returns** (string): y in points, formatted
-
-### `dataAttrs(it)`
-
-*Helper inside `buildClassedSvg`.* Writes an element's data-geoid and data-name attributes, if it has those values.
-
-- `it` (Object): an item with geoid and name
-- **Returns** (string): the attributes, or ''
-
-## Geometry helpers
+## Label placement: overlaps and leader lines
 
 ### `placementRings(shape, copied, copiedPoint)`
 
@@ -730,23 +1035,6 @@ Gives the outlines to place a shape's label in once a district has been copied o
 - `copied` (Shape or null): the copied district's shape
 - `copiedPoint` (Pole or null): a point inside the copied district
 - **Returns** (Rings): the outlines
-
-### `findSelected(split, geoid)`
-
-Finds the selected district on the map or, failing that, in the hidden group together with the range that contains it.
-
-- `split` (SplitShapes): from splitShapes
-- `geoid` (string): the selected GEOID
-- **Returns** (SelectedInfo or null): the district, or null if it isn't in the file
-
-### `label1From(value, re, trim)`
-
-Makes label 1, the selected district's text, in two parts so it can wrap.
-
-- `value` (string or null): the path's name attribute
-- `re` (RegExp): the label 1 regex
-- `trim` (boolean): remove leading zeros from the second part
-- **Returns** (Object or null): { first, second }, or null if nothing matched
 
 ### `rectFits(cx, cy, halfW, halfH, rings)`
 
@@ -832,219 +1120,6 @@ Tests whether a segment touches a rectangle (Liang-Barsky clipping).
 - `maxY` (number): upper y
 - **Returns** (boolean): true if it does
 
-### `parentKey(shape)`
-
-Makes the name that ties a path to its label and leader, such as "geoid-0646" or "range-28-39-41-47".
-
-- `shape` (Shape): an SVG shape
-- **Returns** (string): the key
-
-### `ringsArea(rings)`
-
-Adds up a shape's area, with holes subtracted.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (number): the area
-
-### `splitPolygons(rings)`
-
-Splits a shape into separate polygons, each with its own holes.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (Object[]): the polygons as { rings, area }, largest first
-
-### `shapeMidpoint(rings)`
-
-Finds a shape's geographic midpoint: the center of its area on the map, its balance point. Holes are left out, and only the largest polygon counts when prefer_largest_polygon is on.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (Pole or null): the midpoint, or null if the shape has no area. Its distance is negative if it lies outside the shape.
-
-### `labeledRings(rings)`
-
-Gets the part of a shape that its label point is worked out from: the largest polygon when prefer_largest_polygon is on, otherwise the whole shape.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (Rings): the outlines to use
-
-### `pointAlongLine(start, pole, rings, weight)`
-
-Finds a point part of the way along the straight line from a starting point to a shape's pole of inaccessibility, as long as every point of the line is inside the shape and far enough from its edges (see `pointTowardPole` for what far enough means).
-
-- `start` (Pole): the starting point
-- `pole` (Pole): the pole of inaccessibility
-- `rings` (Rings): the shape's outlines
-- `weight` (number): how far along the line, in percent: 0 = the start, 100 = the pole
-- **Returns** (Pole or null): the point, or null if any part of the line is unsuitable
-
-### `pointTowardPole(mid, pole, rings)`
-
-Finds the nearest point to a shape's midpoint that is inside the shape and far enough from its edges, on the straight line from the midpoint to the pole of inaccessibility. Far enough means at least `selective_min_clearance` times the pole's distance to the nearest edge.
-
-- `mid` (Pole): the midpoint
-- `pole` (Pole): the pole of inaccessibility
-- `rings` (Rings): the shape's outlines
-- **Returns** (Pole): the point
-
-### `outlineSamples(rings, count)`
-
-Places points evenly along a polygon's outlines, each linked to its neighbors. Outlines are followed in the direction that keeps the inside of the polygon on the same side.
-
-- `rings` (Rings): the polygon: its outline, then its holes
-- `count` (number): about how many points to place in all
-- **Returns** (Object[]): the points as { x, y, prev, next }, where prev and next are indexes
-
-### `delaunayTriangles(pts)`
-
-Joins points into triangles whose surrounding circles hold no other point (a Delaunay triangulation), adding the points from left to right.
-
-- `pts` (Object[]): the points, each with x and y
-- **Returns** (Object[]): the triangles as { v, x, y, r2 }: the indexes of the three points, and the circle through them (its center and squared radius)
-
-### `triangle(a, b, c)`
-
-*Helper inside `delaunayTriangles`.* Makes a triangle and works out the circle through its corners.
-
-- `a` (number): index of the first point
-- `b` (number): index of the second point
-- `c` (number): index of the third point
-- **Returns** (Object or null): the triangle, or null if the points are in a line
-
-### `medialSpine(rings)`
-
-Finds the spine of a shape: the longest path along its medial axis. If the shape has several polygons, only the largest is used.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (Object[]): the points of the spine in order, as { x, y, at }, where at is the distance from its start; empty if there is none
-
-### `measure(from)`
-
-*Helper inside `medialSpine`.* Measures the distance along the axis from one point to every other.
-
-- `from` (number): index of the starting point
-- **Returns** (number): index of the farthest point; each point's from and at are set
-
-### `medialPoint(rings, pole)`
-
-Finds the middle of a shape's medial axis: the point halfway along its spine. If that is too close to the shape's edge (see `selective_min_clearance`), the nearest point along the spine that has enough room is used, or failing that the pole of inaccessibility. The widest point of the medial axis isn't used, because that is the pole of inaccessibility.
-
-- `rings` (Rings): the shape's outlines
-- `pole` (Pole): the shape's pole of inaccessibility
-- **Returns** (Pole): the point, with replaced = true if it isn't the halfway point
-
-### `orientRing(ring, hole)`
-
-Turns an outline, if needed, so that the inside of its polygon is always on the same side.
-
-- `ring` (Point[]): the outline
-- `hole` (boolean): true if it is a hole
-- **Returns** (Point[]): the outline, or a reversed copy
-
-### `simplifyRing(ring, tolerance)`
-
-Simplifies an outline: leaves out points that are within a set distance of the line joining the points kept on either side (the Douglas-Peucker method).
-
-- `ring` (Point[]): the outline
-- `tolerance` (number): the distance
-- **Returns** (Point[]): the simplified outline
-
-### `skeletonPeak(rings)`
-
-Finds the peak of a shape's straight skeleton. The skeleton is traced by the corners of the outline as every side moves inward at the same speed; the peak is the last place left when the outline has shrunk to nothing. The outline is simplified first. If the shape has several polygons, only the largest is used.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (Object or null): the peak as { x, y, height }, where height is how far the sides had moved; null if it could not be found
-
-### `drop(v)`
-
-*Helper inside `skeletonPeak`.* Takes a corner out of its outline.
-
-- `v` (Object): the corner
-
-### `tidy()`
-
-*Helper inside `skeletonPeak`.* Tidies every outline after a change: removes sides that have shrunk to nothing and outlines that have vanished, then works out how each corner moves.
-
-### `skeletonPoint(rings, pole)`
-
-Finds a shape's straight skeleton point: the peak of its straight skeleton. If that is too close to the shape's edge (see `selective_min_clearance`), the pole of inaccessibility is used.
-
-- `rings` (Rings): the shape's outlines
-- `pole` (Pole): the shape's pole of inaccessibility
-- **Returns** (Pole): the point, with replaced = true if it is the pole instead
-
-### `shapeTriangles(rings)`
-
-Divides a shape into triangles that use only its own corners and never cross its outline, and are otherwise as close to even-sided as possible (a constrained Delaunay triangulation). If the shape has several polygons, only the largest is used.
-
-- `rings` (Rings): the shape's outlines
-- **Returns** (Object[]): the triangles inside the shape as { x, y, area }: the center and area of each
-
-### `turn(a, b, c)`
-
-*Helper inside `shapeTriangles`.* Tells which side of a line a point is on.
-
-- `a` (number): index of the line's first point
-- `b` (number): index of its second point
-- `c` (number): index of the point
-- **Returns** (number): above 0 if c is on the inner side of a to b, below 0 if on the other
-
-### `flip(a, b, c, d)`
-
-*Helper inside `shapeTriangles`.* Swaps the shared side of two triangles for the other diagonal of the four-sided figure they make.
-
-- `a` (number): index of one end of the shared side
-- `b` (number): index of its other end
-- `c` (number): index of the third point of the triangle on one side
-- `d` (number): index of the third point of the triangle on the other side
-
-### `trianglePoint(rings, pole)`
-
-Finds a shape's triangulation point: the center of the largest triangle in its constrained Delaunay triangulation. If that is too close to the shape's edge (see `selective_min_clearance`), the next largest with enough room is used, or failing that the pole of inaccessibility.
-
-- `rings` (Rings): the shape's outlines
-- `pole` (Pole): the shape's pole of inaccessibility
-- **Returns** (Pole): the point, with replaced = true if it isn't in the largest triangle
-
-### `labelPole(rings, precision, method, weight)`
-
-Finds a shape's label point with the chosen method, using only its largest polygon when prefer_largest_polygon is on. The selective method uses the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `selective_min_clearance`). The hybrid method then uses the nearest suitable point to the midpoint on the line between the two instead (see `pointTowardPole`). The medial method uses the middle of the shape's medial axis (see `medialPoint`). The weighted method uses a point part of the way along the line from there to the pole, or the medial method's choice if any of the line is unsuitable (see `pointAlongLine`). The skeleton method uses the peak of the shape's straight skeleton (see `skeletonPoint`) and the triangles method the largest triangle of its constrained Delaunay triangulation (see `trianglePoint`). The midpoint method uses the midpoint as it is, even if it is outside the shape.
-
-- `rings` (Rings): the shape's outlines
-- `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted', 'midpoint', 'medial', 'skeleton' or 'triangles'
-- `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
-- **Returns** (Pole): the label point, with replaced = true if the method's first choice was unsuitable, so another point was used
-
-### `shapePole(shape, rings, precision, method, weight)`
-
-Finds a shape's label point once and remembers it, so an automated batch doesn't search again.
-
-- `shape` (Shape): the shape that keeps the result
-- `rings` (Rings): the outlines to use
-- `precision` (number): see polylabel
-- `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted', 'midpoint', 'medial', 'skeleton' or 'triangles'
-- `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
-- **Returns** (Pole): the label point
-
-### `insideRings(x, y, rings)`
-
-Tests whether a point is inside a shape, allowing for holes.
-
-- `x` (number): point x
-- `y` (number): point y
-- `rings` (Rings): the shape's outlines
-- **Returns** (boolean): true if inside
-
-### `ringContains(ring, x, y)`
-
-Tests whether a point is inside a single ring.
-
-- `ring` (Ring): an array of [x, y] points
-- `x` (number): point x
-- `y` (number): point y
-- **Returns** (boolean): true if inside
-
 ### `rectTouchesRings(cx, cy, hw, hh, rings)`
 
 Tests whether a box crosses any edge of a shape. No code calls it at present.
@@ -1055,8 +1130,6 @@ Tests whether a box crosses any edge of a shape. No code calls it at present.
 - `hh` (number): half its height
 - `rings` (Rings): the shape's outlines
 - **Returns** (boolean): true if it does
-
-## Placing the labels
 
 ### `resolveLabels(items, o)`
 
@@ -1288,79 +1361,56 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `x` (number): the label's index
 - **Returns** (boolean): true if it worked
 
-## Colors, sizes and matching
+## Building the exported SVG
 
-### `parseColor(s)`
+### `parentKey(shape)`
 
-Reads a color setting: black, white, or a hex value with three or six digits. Throws an error for anything else.
+Makes the name that ties a path to its label and leader, such as "geoid-0646" or "range-28-39-41-47".
 
-- `s` (string): the setting
-- **Returns** (number[]): [red, green, blue], each 0 to 255
-- **Throws** (Error): if the setting isn't a color
+- `shape` (Shape): an SVG shape
+- **Returns** (string): the key
 
-### `autoStrokeWidths(mapWidthPt)`
+### `escapeXml(s)`
 
-Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt map, at least 0.45 pt), and twice that for the selected district so its outline stands out.
+Escapes the characters that have a meaning in XML.
 
-- `mapWidthPt` (number): the map's width in points
-- **Returns** (Object): { def, sel } in points
+- `s` (string): any text
+- **Returns** (string): text that is safe in an element or attribute
 
-### `clamp(v, lo, hi)`
+### `fmt(v)`
 
-*Helper inside `autoStrokeWidths`.* Limits a number to a range. No code calls it at present.
+Formats a number for the SVG, with at most two decimals.
 
 - `v` (number): the number
-- `lo` (number): lowest allowed
-- `hi` (number): highest allowed
-- **Returns** (number): the limited number
+- **Returns** (string): the text
 
-### `round(v)`
+### `buildClassedSvg(o)`
 
-*Helper inside `autoStrokeWidths`.* Rounds a width to the nearest 0.05 pt.
+Builds the whole exported SVG: districts, leader lines, marker, labels and optional pole dots, styled only through classes. Its size is in points, the same as the map in Illustrator, with y running down.
 
-- `v` (number): the width
-- **Returns** (number): the rounded width
+- `o` (ExportData): the drawing's contents
+- **Returns** (string): the SVG file's text
 
-### `autoLabelSizes(mapWidthPt, pngWidthPx)`
+### `X(x)`
 
-Works out the 'auto' sizes from the map's width, so labels look the same at any map size.
+*Helper inside `buildClassedSvg`.* Converts a source x coordinate to the exported SVG.
 
-- `mapWidthPt` (number): the map's width in points
-- `pngWidthPx` (number): wanted PNG width in pixels
-- **Returns** (Object): { font, dot, precision } in points and pngScale in percent
+- `x` (number): x in SVG units
+- **Returns** (string): x in points, formatted
 
-### `r(v, step)`
+### `Y(y)`
 
-*Helper inside `autoLabelSizes`.* Rounds a size to a multiple of a step, and to at least one step.
+*Helper inside `buildClassedSvg`.* Converts a source y coordinate to the exported SVG.
 
-- `v` (number): the size
-- `step` (number): the step
-- **Returns** (number): the rounded size
+- `y` (number): y in SVG units
+- **Returns** (string): y in points, formatted
 
-### `sizeFrom(setting, auto)`
+### `dataAttrs(it)`
 
-Resolves a size setting. Zero, negative and invalid values count as 'auto'.
+*Helper inside `buildClassedSvg`.* Writes an element's data-geoid and data-name attributes, if it has those values.
 
-- `setting` (string or number): 'auto' or a number
-- `auto` (number): the value 'auto' stands for
-- **Returns** (number): the size
-
-### `strokeWidthFrom(setting, auto)`
-
-Resolves a border width setting. Unlike sizeFrom, it accepts 0 (no border).
-
-- `setting` (string or number): 'auto' or a number
-- `auto` (number): the value 'auto' stands for
-- **Returns** (number): the width in points
-
-### `matchShape(gb, shapeBounds, tol)`
-
-Finds the SVG shape that a document path came from, by comparing bounds.
-
-- `gb` (Bounds): the path's bounds [left, top, right, bottom]
-- `shapeBounds` (Bounds[]): every shape's bounds in document points
-- `tol` (number): largest difference allowed on any side
-- **Returns** (number): the shape's index, or -1
+- `it` (Object): an item with geoid and name
+- **Returns** (string): the attributes, or ''
 
 ## Inside a run
 

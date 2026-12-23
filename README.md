@@ -27,12 +27,24 @@ With **Automate** on, steps other than the setup screen repeat for every entry i
 
 ### How the code is organized
 
-| Part of `polylabel-labels.jsx` | What it does |
+| Section of `polylabel-labels.jsx` | What it holds |
 |---|---|
-| `SETTINGS` block | Colors, sizes, attribute names and export options |
-| `POLYLABEL CORE` block | All the calculation: polylabel, reading the SVG, label text, placement and building the exported SVG. It doesn't use Illustrator, so it can be tested outside it. |
-| Main run and helpers | Everything that works with the Illustrator document, plus the setup screen |
-| Driver at the end | Starts a single run, or the Automate batch and its log |
+| **Settings** | Attribute names, label placement, ranges and export options |
+| **Styling** | Colors, borders, fonts and sizes, and the exported SVG's `<style>` block |
+| **Combined algorithms** | The list of label point methods, and the mixes: Selective, Hybrid and Weighted |
+| **Geographic midpoint algorithm** | The center of a shape's area |
+| **Pole of inaccessibility algorithm** | The port of polylabel |
+| **Medial axis algorithm** | The middle of a shape's spine |
+| **Straight skeleton algorithm** | The peak of a shape's straight skeleton |
+| **Constrained Delaunay triangulation algorithm** | The largest triangle in a shape |
+| **Common / Shared algorithm methods and functions** | Runs the chosen method, plus the geometry the methods share and the data types |
+| **Reading the SVG** | Paths, attributes, groups and the district list |
+| **Label text** | Turning attribute values and ranges into labels |
+| **Label placement: overlaps and leader lines** | Moving labels that collide, and drawing leaders |
+| **Building the exported SVG** | The SVG file's contents |
+| **Running in Illustrator** | Everything that works with the document, the setup screen, and at the end the driver that starts a single run or an Automate batch |
+
+The sections from Styling to Building the exported SVG don't use Illustrator, so they can be tested outside it.
 
 Every function is documented above its code in [JSDoc](https://jsdoc.app/) format, and in the [function reference](FUNCTIONS.md), which also lists the Illustrator functions the script uses.
 
@@ -234,7 +246,7 @@ A label counts as on its district when its center is inside it. A selected label
 
 ## Settings
 
-You can use the script without changing any of these. They are in the `SETTINGS` block at the top of the script, where each one is explained. Those marked *(setup screen)* there are only that screen's starting values. The main ones are:
+You can use the script without changing any of these. They are in the **Settings** and **Styling** sections at the top of the script, where each one is explained. Those marked *(setup screen)* there are only that screen's starting values. The main ones are:
 
 | Setting | Default | Meaning |
 |---|---|---|
