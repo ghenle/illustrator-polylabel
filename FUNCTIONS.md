@@ -194,6 +194,7 @@ One path of the source SVG.
 - `group` (string): id of the group it is in, or ''
 - `rings` (Rings): its outlines in SVG units
 - `poleMemo` (Object, optional): its label point, once found (see shapePole)
+- `roomMemo` (Object, optional): its room, once found (see shapeRoom)
 
 ### Type: `SplitShapes`
 
@@ -271,6 +272,8 @@ A label to place, in SVG units.
 - `alt` (number): index of the wrapping in use
 - `bounds` (number[], optional): its shape's bounds, once worked out
 - `spots` (Array, optional): possible spots on its shape, once worked out
+- `away` (boolean, optional): true for a range label that goes outside its range
+- `awayAlt` (number, optional): index of the wrapping to use there
 - `minScale` (number, optional): with MyCD: the smallest size it may take, as a share of full size
 
 ### Type: `Placement`
@@ -279,12 +282,13 @@ Where a label goes.
 
 - `x` (number): center x
 - `y` (number): center y
-- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot). With MyCD also 'beside' (the selected label next to its district) or 'hidden'
+- `where` (string): 'pole' (on its label point), 'inside' (wholly inside its shape), 'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot). Also 'beside' (the selected label next to its dot or, with MyCD, its district) and, with MyCD, 'hidden'
 - `leader` (Segment or null): its leader line
 - `scale` (number, optional): size to use, 1 = full size
 - `alt` (number, optional): index of the wrapping to use
 - `crossing` (boolean, optional): true if its leader crosses another label
 - `blank` (boolean, optional): true if it covers no district
+- `away` (boolean, optional): true for a range label placed outside its range
 
 ### Type: `PlacementOptions`
 
@@ -297,6 +301,9 @@ Options for resolveLabels, with lengths in SVG units.
 - `shrink` (number): most a label may shrink (0.07 = 7%)
 - `minLeader` (number): shortest leader allowed
 - `preferBlank` (boolean): callouts prefer blank areas
+- `besideDot` (boolean, optional): put a callout right beside its dot if there is room
+- `arrowDepth` (number, optional): how far inside a range the arrow from its label ends
+- `minArrow` (number, optional): shortest such arrow
 - `blankReach` (number): how many times further to look for a blank area
 - `bounds` (Object, optional): the area labels must stay inside { minX, minY, maxX, maxY }, so the margin is blank (see `labelArea`)
 - `minOnDistrict` (number, optional): for `placeWithoutLeaders`: the least share of a label that must be on its own district (0.5 = half)
@@ -337,9 +344,11 @@ Values for the exported SVG's style block. Colors are CSS colors; sizes are in p
 - `selLabel` (string): label 1 color
 - `fontSize` (number): full label size
 - `bold` (boolean): true for a bold label 1
+- `italic` (boolean, optional): true for label 1 in italics
+- `selScale` (number, optional): label 1's size, as a multiple of the full label size
 - `fontFamily` (string): CSS font list
 - `shrink` (number): most a label may shrink
-- `sizes` (number[], optional): with MyCD: the smaller sizes used, as shares of full size
+- `sizes` (number[], optional): the other sizes used, as shares of full size
 - `leaderColor` (string or null): color for every leader, or null to match the labels
 - `leaderWidth` (number or null): width for every leader, or null to match the borders
 
@@ -354,7 +363,7 @@ Everything drawn in the exported SVG. Positions are in SVG units and dot radii i
 - `css` (CssSettings): styling
 - `paths` (Object[]): districts: { classes, geoid, name, rings }
 - `labels` (Object[]): labels: { classes, geoid, name, x, y, lines }
-- `leaders` (Object[], optional): leader lines: { classes, x1, y1, x2, y2 }
+- `leaders` (Object[], optional): leader lines: { classes, x1, y1, x2, y2 }, and for one with an arrowhead, arrow: its three corners as [x, y] points
 - `markers` (Object[], optional): district dots: { classes, geoid, name, x, y, r }
 - `dots` (Object[], optional): label point dots: { x, y, r }
 
@@ -510,6 +519,14 @@ Words a contrast ratio for the run summary, with the WCAG 2 level it meets for t
 - `ratio` (number): the contrast ratio
 - **Returns** (string): such as "8.5:1 (AAA)"
 
+### `mycdFontSize(fontSize, unitsPerPx)`
+
+Raises the MyCD font size if the text would come out smaller than its contrast allows. Both labels are counted against the unselected fill, the background with the least contrast, so every map of a state gets the same size.
+
+- `fontSize` (number): the font size, in any unit
+- `unitsPerPx` (number): how many of those units one pixel of the PNG is
+- **Returns** (number): the font size to use, in the same unit
+
 ### `smallestScale(ratio, fullPx)`
 
 Works out how small a MyCD label may be, from its contrast ratio.
@@ -579,11 +596,14 @@ Works out border widths from the map's width: 1/1200 of it (0.5 pt on a 600 pt m
 - `v` (number): the width
 - **Returns** (number): the rounded width
 
-### `autoLabelSizes(mapWidthPt)`
+### `autoLabelSizes(mapWidthPt, small)`
 
 Works out the 'auto' sizes from the map's width, so labels look the same at any map size.
 
+'auto' sizes that grow with the map, so labels read the same whatever size Illustrator gave the map when it opened the SVG (FME SVGs often open several thousand points wide). Reference: a 600 pt-wide map gets 15.5 pt labels, the size on the Census Bureau's maps (MyCD: 12.75 pt, before mycd_font_scale), a 1.5 pt dot and 0.25 pt polylabel precision.
+
 - `mapWidthPt` (number): the map's width in points
+- `small` (boolean, optional): true for MyCD
 - **Returns** (Object): { font, dot, precision } in points
 
 ### `r(v, step)`
@@ -593,6 +613,16 @@ Works out the 'auto' sizes from the map's width, so labels look the same at any 
 - `v` (number): the size
 - `step` (number): the step
 - **Returns** (number): the rounded size
+
+### `labelShare(selected, range, room, fontSize)`
+
+Works out a label's size as a share of the font size: larger for the selected district, smaller for a district too tight for full-size text.
+
+- `selected` (boolean): true for the selected district
+- `range` (boolean): true for a range
+- `room` (number): distance from the shape's widest spot to its nearest edge
+- `fontSize` (number): the font size, in the same units as room
+- **Returns** (number): the share, 1 = the font size
 
 ### `pngFitScale(width, height, maxWidth, maxHeight)`
 
@@ -880,6 +910,15 @@ Finds a shape's label point once and remembers it, so an automated batch doesn't
 - `method` (string, optional): 'pole' (the default here), 'selective', 'hybrid', 'weighted', 'midpoint', 'medial', 'skeleton' or 'triangles'
 - `weight` (number, optional): weighted only: how far along the line, 0 to 100 percent
 - **Returns** (Pole): the label point
+
+### `shapeRoom(shape, rings, precision)`
+
+Finds how much room a shape has at its widest spot: the distance from its pole of inaccessibility to the nearest edge. Remembered like its label point.
+
+- `shape` (Shape): the shape that keeps the result
+- `rings` (Rings): the outlines to use
+- `precision` (number): see polylabel
+- **Returns** (number): the distance, in the rings' units
 
 ### `farEnough(point, pole)`
 
@@ -1210,6 +1249,14 @@ Finds the point on any of the text's line boxes that is nearest to a point.
 - `rects` (TextRect[]): one { x0, y0, x1, y1 } per line of text
 - **Returns** (Point or null): the point, or null without boxes
 
+### `arrowHead(seg, length)`
+
+Works out the arrowhead for the end of a line, and where the line has to stop to meet it.
+
+- `seg` (Segment): the line, [x1, y1, x2, y2], ending at the arrow's tip
+- `length` (number): the arrowhead's length
+- **Returns** (Object): { line, points }: the shortened line, and the arrowhead's three corners
+
 ### `gapLeader(seg, g)`
 
 Shortens a leader at its text end to leave a small gap.
@@ -1419,7 +1466,7 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `boxes` (Box[]): boxes { x, y, hw, hh }
 - **Returns** (boolean): true if clear
 
-### `overMap(cx, cy, hw, hh)`
+### `overMap(cx, cy, hw, hh, edgesOnly)`
 
 *Helper inside `resolveLabelsOnce`.* Tests whether a box covers any drawn district, to find blank areas for a callout label.
 
@@ -1427,7 +1474,51 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `cy` (number): box center y
 - `hw` (number): half its width
 - `hh` (number): half its height
+- `edgesOnly` (boolean, optional): true to look only for borders the box crosses
 - **Returns** (boolean): true if it does
+
+### `blankShare(cx, cy, hw, hh)`
+
+*Helper inside `resolveLabelsOnce`.* Works out how much of a box is off the map.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- **Returns** (number): the share, 0 to 1, from 21 points spread over the box
+
+### `placeBeside(it)`
+
+*Helper inside `resolveLabelsOnce`.* Places a callout right beside its dot, with no leader line. It prefers a spot off the map, then one to the left or right of the dot, then the closest. It never covers another label's starting point.
+
+- `it` (LabelItem): the selected label
+- **Returns** (Object or null): { res: Placement, hw, hh }, or null if there is no room
+
+### `lineToRange(it, cx, cy, hw, hh)`
+
+*Helper inside `resolveLabelsOnce`.* Draws the line from a range's label to the range. It heads for the range's label point but stops a short way inside the range.
+
+- `it` (LabelItem): the range label
+- `cx` (number): box center x
+- `cy` (number): box center y
+- `hw` (number): half its width
+- `hh` (number): half its height
+- **Returns** (Segment or null): the line, or null if the box covers the label point
+
+### `placeAway(it, limit)`
+
+*Helper inside `resolveLabelsOnce`.* Places a range's label outside the range: at the nearest clear spot that crosses no border, off the map or within one other district. A spot that crosses a border is used only if no other turns up within 2.5 times its distance.
+
+- `it` (LabelItem): the range label
+- `limit` (number, optional): how far to look; the whole map if left out
+- **Returns** (Object or null): { res: Placement, hw, hh, far }, or null if there is no such spot; far is the distance from the range's label point, times 2.5 if the spot crosses a border
+
+### `placeAwayMoving(it)`
+
+*Helper inside `resolveLabelsOnce`.* Places a range's label outside the range, moving one other label within its own district if that brings the range's label a good deal closer (to 70% of the distance or less).
+
+- `it` (LabelItem): the range label
+- **Returns** (Object or null): { res: Placement, hw, hh }, or null if there is no spot
 
 ### `placeOne(it, hw0, hh0)`
 
@@ -1879,7 +1970,7 @@ Writes the summary's timing line.
 
 ### `label1Font()`
 
-Finds the bold font for label 1, once per run: the bold style of the document's text font, then Myriad Pro Bold, then Arial Bold.
+Finds the bold font for label 1, once per run: the bold style of the document's text font, then Myriad Pro Bold, then Arial Bold. For italics it looks for the bold italic styles first, and falls back to these.
 
 - **Returns** (TextFont or null): the font, or null for the regular one
 - **Illustrator:** [`TextFrameItems.add()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItems/#textframeitemsadd), [`TextFrameItem.contents`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFrameItem/#textframeitemcontents), [`TextRange.characterAttributes`](https://ai-scripting.docsforadobe.dev/jsobjref/TextRange/#textrangecharacterattributes), [`PathItem.remove()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemremove), [`app.textFonts, getByName()`](https://ai-scripting.docsforadobe.dev/jsobjref/TextFonts/#textfontsgetbyname)

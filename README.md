@@ -125,11 +125,19 @@ These are the criteria for normal maps. Maps made with **MyCD** ticked have [the
 
 | Path | Label | Example |
 |---|---|---|
-| Selected district | Last two words of `NAMELSAD`, leading zeros trimmed, bold | `District 7` |
+| Selected district | Last two words of `NAMELSAD`, leading zeros trimmed, in bold italic capitals | `DISTRICT 7` |
 | Any other district | Number only, leading zeros trimmed | `7` |
 | Range | The whole value, without the selected district's number if it is in the range | `28-39, 41-45, 47` |
 
-All labels start at the same font size, which scales with the width of the map.
+The styles below follow the Census Bureau's district maps. The font size scales with the width of the map.
+
+| Label | Size |
+|---|---|
+| Ordinary district, or a range | The font size |
+| Tight district | 82% of it (`label_tight_scale`) |
+| Selected district | 120% of it (`selected_label_scale`) |
+
+A district is tight if even its widest spot is closer to its edges than 0.63 times the font size (`label_tight_room`).
 
 ### Starting point
 
@@ -216,7 +224,7 @@ With **MyCD** ticked, the margin and overlap rules below still hold, but [its ow
 
 - Labels stay out of the blank margin around the map. The only exception is a map where a label would otherwise have no clear spot.
 - Labels do not overlap each other. A label with no clear spot anywhere stays on its starting point and is reported.
-- Without MyCD, a label moved so that its center is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range always gets one.
+- Without MyCD, a label moved so that its center is off its own district gets a leader line. A label that starts outside, which only Geographic midpoint can cause, gets one only if it is moved. The selected label of a district inside a range gets one only if there is no room right beside its dot. A range's label placed outside the range always has an arrow to it.
 - Labels do not cover the dot that marks a selected district inside a range, or any leader line, except in the last-resort case below (step 5).
 
 ### Overall goal
@@ -227,7 +235,7 @@ The script tries several placement orders and keeps the best result, judged in t
 2. Most labels on their own district, so the fewest leader lines
 3. Least total movement
 
-The selected label is placed first, then labels from the smallest district to the largest. Labels that end up off their district are placed earlier in the next attempt. Afterward, the script tries to bring any label with a leader back onto its district by shifting neighbors within theirs.
+The selected label is placed first, then labels from the smallest district to the largest. Range labels that go outside their range are placed last. Other labels that end up off their district are placed earlier in the next attempt. Afterward, the script tries to bring any label with a leader back onto its district by shifting neighbors within theirs.
 
 ### Where a label goes
 
@@ -243,14 +251,21 @@ Sideways moves are preferred: vertical distance counts double.
 
 ### Size and wrapping
 
-- A label may shrink by up to 7% to fit its district or keep clear of its neighbors.
-- One line is preferred. The selected label may wrap onto two lines (`District` / `7`), and a range label may wrap at its commas, when that keeps the label on its district or gives it a clean leader line.
+- A label may shrink by up to 7% from the size above to fit its district or keep clear of its neighbors.
+- One line is preferred. The selected label may wrap onto two lines (`DISTRICT` / `7`) when that keeps it on its district or gives it a clean leader line. A range label goes on two lines, split at a comma.
 
 ### Selected district
 
 - Its label stays on the starting point if it fits inside the district there, or if it covers no other label's starting point. Otherwise it moves.
 - Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
-- **Inside a range:** the district's path is not drawn. A dot marks its starting point, and a leader line joins the dot to the label. The label prefers a blank area, such as the ocean, over filled districts.
+- **Inside a range:** the district's path is not drawn. A dot marks its starting point, and the label goes right beside the dot with no leader line. It prefers a blank area, such as the ocean, and the left or right of the dot. If there is no room beside the dot without covering another label's starting point, the label goes farther away, with a leader line to the dot.
+
+### Ranges
+
+- A range's label goes outside the range, at the nearest clear spot that crosses no border: off the map, or within one other district. An arrow runs from the label to just inside the range.
+- If moving one other label within its own district brings the range's label much closer (70% of the distance or less), that label moves.
+- A spot that crosses a border is used only if there is no better one nearby. If there is no spot at all, the label goes on the range, like any other label.
+- To put these labels on their ranges, set `range_labels_outside` to `false`.
 
 ### Contrast check
 
@@ -282,7 +297,8 @@ MyCD makes a small map (308 x 264 px), so its labels follow their own rules. The
 | | Selected district | Other districts | Ranges |
 |---|---|---|---|
 | **Shown** | Always | If there is a suitable spot | If there is a suitable spot |
-| **Full size** | Twice the normal font size | Twice the normal font size | Twice the normal font size |
+| **Text style** | Bold, such as `District 7` | Regular | Regular |
+| **Full size** | 4.25% of the map's width | 4.25% of the map's width | 4.25% of the map's width |
 | **Smallest size** | Never smaller | Set by its W3C contrast ratio | Set by its W3C contrast ratio |
 | **Share of the label on its own shape** | No minimum | At least 50% | At least 50%, or 30% if nothing better |
 | **Wrapping** | One line, or two to fit inside its district | One line | One line, or wrapped at its commas |
@@ -326,6 +342,8 @@ The smallest size depends on how well the text color stands out from the fill of
 
 WCAG sets contrast levels but no smallest font size, so the 7 px and 8 px limits are this script's own choice.
 
+Full-size text follows the same limits. On a tall, narrow map such as Alabama's it would come out at 6.6 px, so the script raises it to 8 px, and the run summary says so. The limit used is the one for the lower of the two label colors' ratios against the unselected fill, so every map of a state gets the same size.
+
 With the default colors:
 
 | Text | Behind it | Ratio | Level |
@@ -349,8 +367,13 @@ You can use the script without changing any of these. They are in the **Settings
 | `selected_label_fill`, `selected_path_fill` | `77050b`, `fbf9c4` | Colors of the selected district |
 | `default_path_stroke_color`, `selected_path_stroke_color` | `white`, `white` | Border colors |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
-| `label_font_size` | `'auto'` | Font size in points, or scaled to the map |
+| `label_font_size` | `'auto'` | Font size of an ordinary label in points; `'auto'` = 2.6% of the map's width (MyCD: 2.125%, before it is doubled) |
 | `label_1_bold` | `true` | Set the selected label in bold |
+| `label_1_italic` | `true` | Set the selected label in italics too; needs `label_1_bold` (not MyCD) |
+| `label_1_caps` | `true` | Set the selected label in capitals (not MyCD) |
+| `selected_label_scale` | `1.2` | The selected label's size, as a multiple of the font size (not MyCD) |
+| `label_tight_scale` | `0.82` | Size of a label in a tight district, as a share of the font size; `1` = no smaller size (not MyCD) |
+| `label_tight_room` | `0.63` | How little room makes a district tight, as a multiple of the font size (not MyCD) |
 | `css_font_family` | `"Myriad Pro", Arial, sans-serif` | Fonts named in the saved SVG, first choice first |
 | `shift_overlapping_labels` | `true` | Move labels that would overlap. `false` leaves them where they start, except with MyCD or a dot |
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
@@ -363,6 +386,9 @@ You can use the script without changing any of these. They are in the **Settings
 | `range_group_suffix` | `'with_range'` | How the id of the map's group ends in an SVG with ranges |
 | `wrap_range_labels` | `true` | Let long range labels wrap at their commas |
 | `range_selected_as_dot` | `true` | Mark a selected district inside a range with a dot. `false` draws the district on top of the range |
+| `callout_beside_dot` | `true` | Put that label right beside its dot, without a leader line, if there is room (not MyCD) |
+| `range_labels_outside` | `true` | Put a range's label outside it, on two lines (not MyCD) |
+| `range_label_arrow` | `true` | Draw an arrow from that label to the range; `false` = a plain line |
 | `callout_prefer_blank` | `true` | Prefer blank areas for the label of a district inside a range |
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |
 | `leader_line_color`, `leader_line_width` | `'auto'` | Leader color and width; `'auto'` = the label's text color and the district's border width |
@@ -386,10 +412,12 @@ The placement rules were checked on every district and the whole state of three 
 | State | Districts | Ranges | Leader lines per map | Labels hidden with MyCD |
 |---|---|---|---|---|
 | Alabama | 7 | No | 0 | 0 |
-| California | 52 | Yes | 0 to 1 | 6 to 8 |
-| Texas | 38 | No | 0 to 1 | 7 to 10 |
+| California | 52 | Yes | 1 to 3, including the range's arrow | 6 to 8 |
+| Texas | 38 | No | 1 to 2 | 7 to 10 |
 
-No labels overlapped, no leader line crossed a label, and no label entered the margin.
+No labels overlapped, no leader line crossed a label, and no label entered the margin. The smallest MyCD text was 7 px, and every label passed the contrast check.
+
+Compared with a finished Census Bureau map of California's District 45, 28 of the 33 district numbers were within one label height of the Bureau's position, and 32 of 33 had the same text size, large or small.
 
 ## Credits
 

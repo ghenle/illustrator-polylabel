@@ -141,6 +141,10 @@ var wrap_range_labels = true;              // a long range label may wrap at its
 var range_selected_as_dot = true;
 var middot_size = 0.68;                    // the dot's diameter, as a multiple of the font size
 var callout_prefer_blank = true;           // put that label in a blank area, off the map, if there is one near enough
+// The next three don't apply to MyCD.
+var callout_beside_dot = true;             // put that label right beside the dot, with no leader line, if there is room
+var range_labels_outside = true;           // put a range's label outside it, on two lines, with an arrow; false = on the range
+var range_label_arrow = true;              // false = a plain leader line for those labels
 
 // ---- Files to save ----
 // Files are named after the selected district (0623.svg, 0623.png), or after the state
@@ -170,6 +174,7 @@ var mycd_min_on_range = 0.3;               // the same for a range label that ha
 //   7:1 or more (level AAA)     down to mycd_min_font_px_aaa
 //   4.5:1 or more (level AA)    down to mycd_min_font_px_aa
 //   less than 4.5:1             never smaller: WCAG allows that only for large text
+// A map whose full-size text would be smaller than that gets larger text.
 var mycd_min_font_px_aaa = 7;              // smallest text, in pixels of the PNG
 var mycd_min_font_px_aa = 8;
 var png_transparent = true;                // true = transparent background, false = white
@@ -193,8 +198,14 @@ var selected_path_stroke_color = 'white';  // border color
 var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
 
 // ---- Label text ----
-var label_font_size = 'auto';              // (setup screen) size of both labels; 'auto' = 2.125% of the map's width
+var label_font_size = 'auto';              // (setup screen) font size of an ordinary label; 'auto' = 2.6% of the map's width (MyCD: 2.125%, before it is doubled)
 var label_1_bold = true;                   // label 1 in bold
+// These follow the Census Bureau's district maps. They don't apply to MyCD.
+var label_1_italic = true;                 // label 1 in italics as well; needs label_1_bold
+var label_1_caps = true;                   // label 1 in capitals: "DISTRICT 23"
+var selected_label_scale = 1.2;            // label 1's size, as a multiple of the font size
+var label_tight_scale = 0.82;              // size of a label in a tight district, as a share of the font size; 1 = same as the others
+var label_tight_room = 0.63;               // a district is tight if its widest spot is closer to its edges than this many times the font size
 var css_font_family = '"Myriad Pro", Arial, sans-serif';   // fonts named in the saved SVG, first choice first
 
 // ---- Leader line style ----
@@ -268,6 +279,20 @@ function contrastRatio(a, b) {
 function contrastText(ratio) {
     // Rounded down, so a ratio just short of a level never reads as if it met it.
     return Math.floor(ratio * 10) / 10 + ':1 (' + (ratio >= 7 ? 'AAA' : (ratio >= 4.5 ? 'AA' : 'below AA')) + ')';
+}
+
+/**
+ * Raises the MyCD font size if the text would come out smaller than its contrast allows. Both
+ * labels are counted against the unselected fill, the background with the least contrast, so
+ * every map of a state gets the same size.
+ *
+ * @param {number} fontSize - the font size, in any unit
+ * @param {number} unitsPerPx - how many of those units one pixel of the PNG is
+ * @returns {number} the font size to use, in the same unit
+ */
+function mycdFontSize(fontSize, unitsPerPx) {
+    var low = Math.min(contrastRatio(default_label_fill, default_path_fill), contrastRatio(selected_label_fill, default_path_fill));
+    return Math.max(fontSize, (low >= 7 ? mycd_min_font_px_aaa : mycd_min_font_px_aa) * unitsPerPx);
 }
 
 /**
@@ -419,13 +444,15 @@ function autoStrokeWidths(mapWidthPt) {
  *
  * 'auto' sizes that grow with the map, so labels read the same whatever size
  * Illustrator gave the map when it opened the SVG (FME SVGs often open several
- * thousand points wide). Reference: a 600 pt-wide map gets 12.75 pt labels (1.7 x the original 7.5 pt), a
- * 1.5 pt dot and 0.25 pt polylabel precision.
+ * thousand points wide). Reference: a 600 pt-wide map gets 15.5 pt labels, the size on the Census
+ * Bureau's maps (MyCD: 12.75 pt, before mycd_font_scale), a 1.5 pt dot and 0.25 pt polylabel
+ * precision.
  *
  * @param {number} mapWidthPt - the map's width in points
+ * @param {boolean} [small] - true for MyCD
  * @returns {Object} { font, dot, precision } in points
  */
-function autoLabelSizes(mapWidthPt) {
+function autoLabelSizes(mapWidthPt, small) {
     var k = mapWidthPt / 600;
     /**
      * Rounds a size to a multiple of a step, and to at least one step.
@@ -436,10 +463,25 @@ function autoLabelSizes(mapWidthPt) {
      */
     function r(v, step) { return Math.max(step, Math.round(v / step) * step); }
     return {
-        font: r(12.75 * k, 0.5),
+        font: r((small ? 12.75 : 15.5) * k, 0.5),
         dot: r(1.5 * k, 0.1),
         precision: Math.max(0.01, 0.25 * k)
     };
+}
+
+/**
+ * Works out a label's size as a share of the font size: larger for the selected district, smaller
+ * for a district too tight for full-size text.
+ *
+ * @param {boolean} selected - true for the selected district
+ * @param {boolean} range - true for a range
+ * @param {number} room - distance from the shape's widest spot to its nearest edge
+ * @param {number} fontSize - the font size, in the same units as room
+ * @returns {number} the share, 1 = the font size
+ */
+function labelShare(selected, range, room, fontSize) {
+    if (selected) return selected_label_scale;
+    return !range && room < label_tight_room * fontSize ? label_tight_scale : 1;
 }
 
 /**
@@ -495,6 +537,7 @@ function strokeWidthFrom(setting, auto) {
 //   .pole                optional pole markers
 //   .leader              line from a shifted label to its path
 //   .leader-1 / .leader-2 its color: label 1's or label 2's text color
+//   .arrow               arrowhead on the line from a range's label to the range
 //   .marker              dot marking a selected district that sits inside a range
 //   .geoid-0646 / .range-28-39-41-47
 //                        parent / child: a path, its label(s) and its leader line
@@ -511,7 +554,8 @@ function buildCss(css) {
         '.district.range { fill-rule: evenodd; }',
         '.district.selected { fill: ' + css.selFill + '; stroke: ' + css.selStroke + '; stroke-width: ' + css.selWidth + '; }',
         '.label { font-family: ' + css.fontFamily + '; font-size: ' + css.fontSize + 'px; text-anchor: middle; dominant-baseline: central; }',
-        '.label-1 { fill: ' + css.selLabel + '; font-weight: ' + (css.bold ? 'bold' : 'normal') + '; }',
+        '.label-1 { fill: ' + css.selLabel + '; font-weight: ' + (css.bold ? 'bold' : 'normal') + (css.italic ? '; font-style: italic' : '') +
+            (css.selScale && css.selScale !== 1 ? '; font-size: ' + fmt(css.fontSize * css.selScale) + 'px' : '') + '; }',
         '.label-2 { fill: ' + css.defLabel + '; }',
         // labels set slightly smaller to separate them or fit their path
         (function () {
@@ -523,6 +567,7 @@ function buildCss(css) {
         '.pole { fill: #000000; }',
         '.marker { fill: ' + css.selLabel + '; stroke: none; }',
         '.leader { fill: none; stroke-linecap: round; }',
+        '.arrow { fill: ' + (css.leaderColor || css.defLabel) + '; stroke: none; }',
         '.leader-1 { stroke: ' + (css.leaderColor || css.selLabel) + '; stroke-width: ' + (css.leaderWidth || css.selWidth) + '; }',
         '.leader-2 { stroke: ' + (css.leaderColor || css.defLabel) + '; stroke-width: ' + (css.leaderWidth || css.defWidth) + '; }'
     ].join('\n    ');
@@ -1496,6 +1541,7 @@ function shapeTriangles(rings) {
  * @property {string} group - id of the group it is in, or ''
  * @property {Rings} rings - its outlines in SVG units
  * @property {Object} [poleMemo] - its label point, once found (see shapePole)
+ * @property {Object} [roomMemo] - its room, once found (see shapeRoom)
  */
 
 /**
@@ -1581,6 +1627,8 @@ function shapeTriangles(rings) {
  * @property {number} alt - index of the wrapping in use
  * @property {number[]} [bounds] - its shape's bounds, once worked out
  * @property {Array} [spots] - possible spots on its shape, once worked out
+ * @property {boolean} [away] - true for a range label that goes outside its range
+ * @property {number} [awayAlt] - index of the wrapping to use there
  * @property {number} [minScale] - with MyCD: the smallest size it may take, as a share of full size
  */
 
@@ -1592,12 +1640,13 @@ function shapeTriangles(rings) {
  * @property {number} y - center y
  * @property {string} where - 'pole' (on its label point), 'inside' (wholly inside its shape),
  *   'boundary' (only its center inside), 'outside' or 'unresolved' (no clear spot). With
- *   MyCD also 'beside' (the selected label next to its district) or 'hidden'
+ *   MyCD also 'hidden'. The selected label can be 'beside' its dot or, with MyCD, its district
  * @property {Segment|null} leader - its leader line
  * @property {number} [scale] - size to use, 1 = full size
  * @property {number} [alt] - index of the wrapping to use
  * @property {boolean} [crossing] - true if its leader crosses another label
  * @property {boolean} [blank] - true if it covers no district
+ * @property {boolean} [away] - true for a range label placed outside its range
  */
 
 /**
@@ -1611,6 +1660,9 @@ function shapeTriangles(rings) {
  * @property {number} shrink - most a label may shrink (0.07 = 7%)
  * @property {number} minLeader - shortest leader allowed
  * @property {boolean} preferBlank - callouts prefer blank areas
+ * @property {boolean} [besideDot] - put a callout right beside its dot if there is room
+ * @property {number} [arrowDepth] - how far inside a range the arrow from its label ends
+ * @property {number} [minArrow] - shortest such arrow
  * @property {number} blankReach - how many times further to look for a blank area
  * @property {Object} [bounds] - the area labels must stay inside { minX, minY, maxX, maxY }, so
  *   the margin is blank (see labelArea)
@@ -1628,6 +1680,7 @@ function shapeTriangles(rings) {
  * @property {string} key - its parent key
  * @property {Pole} pole - its label point
  * @property {Rings} rings - its shape's outlines
+ * @property {number} size - its size as a share of the font size (see labelShare)
  * @property {TextFrame} tf - its text frame
  * @property {Array} versions - its wrappings, as lists of lines
  * @property {Object} exp - its entry in the exported SVG
@@ -1656,9 +1709,11 @@ function shapeTriangles(rings) {
  * @property {string} selLabel - label 1 color
  * @property {number} fontSize - full label size
  * @property {boolean} bold - true for a bold label 1
+ * @property {boolean} [italic] - true for label 1 in italics
+ * @property {number} [selScale] - label 1's size, as a multiple of the full label size
  * @property {string} fontFamily - CSS font list
  * @property {number} shrink - most a label may shrink
- * @property {number[]} [sizes] - with MyCD: the smaller sizes used, as shares of full size
+ * @property {number[]} [sizes] - the other sizes used, as shares of full size
  * @property {string|null} leaderColor - color for every leader, or null to match the labels
  * @property {number|null} leaderWidth - width for every leader, or null to match the borders
  */
@@ -1675,7 +1730,8 @@ function shapeTriangles(rings) {
  * @property {CssSettings} css - styling
  * @property {Object[]} paths - districts: { classes, geoid, name, rings }
  * @property {Object[]} labels - labels: { classes, geoid, name, x, y, lines }
- * @property {Object[]} [leaders] - leader lines: { classes, x1, y1, x2, y2 }
+ * @property {Object[]} [leaders] - leader lines: { classes, x1, y1, x2, y2 }, and for one with an
+ *   arrowhead, arrow: its three corners as [x, y] points
  * @property {Object[]} [markers] - district dots: { classes, geoid, name, x, y, r }
  * @property {Object[]} [dots] - label point dots: { x, y, r }
  */
@@ -1784,6 +1840,23 @@ function shapePole(shape, rings, precision, method, weight) {
     var pole = labelPole(rings, precision, method, weight);
     shape.poleMemo = { rings: rings, precision: precision, method: method, weight: weight, pole: pole };
     return pole;
+}
+
+/**
+ * Finds how much room a shape has at its widest spot: the distance from its pole of
+ * inaccessibility to the nearest edge. Remembered like its label point.
+ *
+ * @param {Shape} shape - the shape that keeps the result
+ * @param {Rings} rings - the outlines to use
+ * @param {number} precision - see polylabel
+ * @returns {number} the distance, in the rings' units
+ */
+function shapeRoom(shape, rings, precision) {
+    var m = shape.roomMemo;
+    if (m && m.rings === rings && Math.abs(m.precision / precision - 1) < 1e-6) return m.room;
+    var room = polylabel(labeledRings(rings), precision).distance;
+    shape.roomMemo = { rings: rings, precision: precision, room: room };
+    return room;
 }
 
 /**
@@ -2679,6 +2752,20 @@ function nearestOnRects(px, py, rects) {
 }
 
 /**
+ * Works out the arrowhead for the end of a line, and where the line has to stop to meet it.
+ *
+ * @param {Segment} seg - the line, [x1, y1, x2, y2], ending at the arrow's tip
+ * @param {number} length - the arrowhead's length
+ * @returns {Object} { line, points }: the shortened line, and the arrowhead's three corners
+ */
+function arrowHead(seg, length) {
+    var dx = seg[2] - seg[0], dy = seg[3] - seg[1], n = Math.sqrt(dx * dx + dy * dy) || 1;
+    dx /= n; dy /= n;
+    var bx = seg[2] - dx * length, by = seg[3] - dy * length, half = length * 0.36;
+    return { line: [seg[0], seg[1], seg[2] - dx * length * 0.8, seg[3] - dy * length * 0.8],
+             points: [[seg[2], seg[3]], [bx - dy * half, by + dx * half], [bx + dy * half, by - dx * half]] };
+}
+/**
  * Shortens a leader at its text end to leave a small gap.
  *
  * Pull a leader's start back from the text by g (toward its end), leaving a small
@@ -2882,6 +2969,9 @@ function rectTouchesRings(cx, cy, hw, hh, rings) {
  * best pass wins, scored by: fewest leaders crossing a label, then fewest labels
  * off their path, then the least total movement. o.passes caps the passes (8).
  *
+ * With o.besideDot, a callout goes right beside its dot, without a leader, if there is room. A
+ * range label marked away is placed last, outside its range, with a line to it.
+ *
  * With o.bounds, every label stays inside that area, out of the margin. If that leaves a label with
  * no clear spot at all, the labels are placed again without that limit, because labels never
  * overlap.
@@ -2899,12 +2989,13 @@ function resolveLabels(items, o) {
         order.sort(function (a, b) {
             var A = items[a], B = items[b];
             if (!!A.fixed !== !!B.fixed) return A.fixed ? -1 : 1;
+            if (!!A.away !== !!B.away) return A.away ? 1 : -1;   // range labels take what is left
             return (rank[b] - rank[a]) || ((A.area || 0) - (B.area || 0)) || (a - b);
         });
         var res = resolveLabelsOnce(items, o, order);
         var off = 0, cross = 0, moved = 0;
         for (i = 0; i < res.length; i++) {
-            if (res[i].where === 'outside' || res[i].where === 'unresolved') off++;
+            if (res[i].where === 'unresolved' || (res[i].where === 'outside' && !res[i].away)) off++;
             if (res[i].crossing) cross++;
             moved += Math.sqrt(Math.pow(res[i].x - items[i].x, 2) + Math.pow(res[i].y - items[i].y, 2));
         }
@@ -2917,7 +3008,7 @@ function resolveLabels(items, o) {
         // Promote the labels that ended up off their path (most recent pass first).
         var promoted = false;
         for (i = 0; i < res.length; i++) {
-            if (!items[i].fixed && (res[i].where === 'outside' || res[i].where === 'unresolved')) {
+            if (!items[i].fixed && !res[i].away && (res[i].where === 'outside' || res[i].where === 'unresolved')) {
                 rank[i] = pass + 1; promoted = true;
             }
         }
@@ -3188,9 +3279,10 @@ function resolveLabelsOnce(items, o, order) {
      * @param {number} cy - box center y
      * @param {number} hw - half its width
      * @param {number} hh - half its height
+     * @param {boolean} [edgesOnly] - true to look only for borders the box crosses
      * @returns {boolean} true if it does
      */
-    function overMap(cx, cy, hw, hh) {
+    function overMap(cx, cy, hw, hh, edgesOnly) {
         if (!mapShapes) {
             mapShapes = [];
             for (var k = 0; k < items.length; k++) {
@@ -3203,7 +3295,7 @@ function resolveLabelsOnce(items, o, order) {
         for (var m = 0; m < mapShapes.length; m++) {
             var s = mapShapes[m];
             if (s.b[2] < x0 || s.b[0] > x1 || s.b[3] < y0 || s.b[1] > y1) continue;
-            if (insideRings(cx, cy, s.rings)) return true;
+            if (!edgesOnly && insideRings(cx, cy, s.rings)) return true;
             for (var r2 = 0; r2 < s.rings.length; r2++) {
                 var ring = s.rings[r2];
                 for (var i2 = 0, j2 = ring.length - 1; i2 < ring.length; j2 = i2++)
@@ -3211,6 +3303,145 @@ function resolveLabelsOnce(items, o, order) {
             }
         }
         return false;
+    }
+    /**
+     * Works out how much of a box is off the map.
+     *
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {number} the share, 0 to 1, from 21 points spread over the box
+     */
+    function blankShare(cx, cy, hw, hh) {
+        overMap(cx, cy, hw, hh);   // lists the drawn districts, once
+        var off = 0;
+        for (var a = -3; a <= 3; a++) for (var b = -1; b <= 1; b++) {
+            var x = cx + a * hw / 3, y = cy + b * hh, on = false;
+            for (var m = 0; m < mapShapes.length && !on; m++) {
+                var s = mapShapes[m];
+                on = x >= s.b[0] && x <= s.b[2] && y >= s.b[1] && y <= s.b[3] && insideRings(x, y, s.rings);
+            }
+            if (!on) off++;
+        }
+        return off / 21;
+    }
+    /**
+     * Places a callout right beside its dot, with no leader line. It prefers a spot off the map,
+     * then one to the left or right of the dot, then the closest. It never covers another
+     * label's starting point.
+     *
+     * @param {LabelItem} it - the selected label
+     * @returns {Object|null} { res: Placement, hw, hh }, or null if there is no room
+     */
+    function placeBeside(it) {
+        var v = it.alts ? it.alts[0] : it, hw = v.w / 2, hh = v.h / 2, dot = null, best = null, low = Infinity, k;
+        for (k = 0; k < placed.length; k++) if (placed[k].obstacle) dot = placed[k];
+        if (!dot) return null;
+        for (var far = 0; far <= 5; far++) {
+            var g = gap * 1.05 + far * 0.2 * hh;
+            for (var side = 0; side < 4; side++) for (var t = -4; t <= 4; t++) {
+                var along = t / 4, level = side < 2;
+                var cx = level ? dot.x + (side ? 1 : -1) * (dot.hw + g + hw) : dot.x + along * hw;
+                var cy = level ? dot.y + along * hh : dot.y + (side === 2 ? 1 : -1) * (dot.hh + g + hh);
+                if (!clear(cx, cy, hw, hh) || !clearOf(cx, cy, hw, hh, reserved)) continue;
+                var cost = far * 0.15 + 3 * (1 - blankShare(cx, cy, hw, hh)) + (level ? 0 : 0.8) + Math.abs(along) * 0.3;
+                if (cost < low) { low = cost; best = [cx, cy]; }
+            }
+        }
+        if (!best) return null;
+        return { res: { x: best[0], y: best[1], where: 'beside', leader: null, scale: 1, alt: 0 }, hw: hw, hh: hh };
+    }
+    /**
+     * Draws the line from a range's label to the range. It heads for the range's label point but
+     * stops a short way inside the range.
+     *
+     * @param {LabelItem} it - the range label
+     * @param {number} cx - box center x
+     * @param {number} cy - box center y
+     * @param {number} hw - half its width
+     * @param {number} hh - half its height
+     * @returns {Segment|null} the line, or null if the box covers the label point
+     */
+    function lineToRange(it, cx, cy, hw, hh) {
+        var full = leaderFor(cx, cy, hw, hh, it.x, it.y);
+        if (!full) return null;
+        for (var n = 1; n < 40; n++) {
+            var x = full[0] + (full[2] - full[0]) * n / 40, y = full[1] + (full[3] - full[1]) * n / 40;
+            if (pointToPolygonDist(x, y, it.rings) >= (o.arrowDepth || 0)) return [full[0], full[1], x, y];
+        }
+        return full;
+    }
+    /**
+     * Places a range's label outside the range: at the nearest clear spot that crosses no border,
+     * off the map or within one other district. A spot that crosses a border is used only if no
+     * other turns up within 2.5 times its distance.
+     *
+     * @param {LabelItem} it - the range label
+     * @param {number} [limit] - how far to look; the whole map if left out
+     * @returns {Object|null} { res: Placement, hw, hh, far }, or null if there is no such spot;
+     *   far is the distance from the range's label point, times 2.5 if the spot crosses a border
+     */
+    function placeAway(it, limit) {
+        var v = it.alts ? it.alts[it.awayAlt || 0] : it, hw = v.w / 2, hh = v.h / 2;
+        limit = limit || o.maxR || 0;
+        var step = Math.max(Math.min(hw, hh), (o.maxR || 0) / 2000), second = null, secondRad = 0, found = null;
+        for (var rad = step; rad <= limit && !found; rad += step) {
+            if (second && rad > secondRad * 2.5) break;
+            var count = Math.max(8, Math.ceil(2 * Math.PI * rad / step)), angs = [], a;
+            for (a = 0; a < count; a++) angs.push(2 * Math.PI * a / count);
+            angs.sort(function (p, q) { return Math.abs(Math.sin(p)) - Math.abs(Math.sin(q)) || p - q; });
+            for (a = 0; a < count && !found; a++) {
+                var cx = it.x + rad * Math.cos(angs[a]), cy = it.y + rad * Math.sin(angs[a]);
+                if (!clear(cx, cy, hw, hh) || insideRings(cx, cy, it.rings) || rectTouchesRings(cx, cy, hw + gap, hh + gap, it.rings)) continue;
+                var crosses = overMap(cx, cy, hw, hh, true);
+                if (crosses && second) continue;
+                var sg = lineToRange(it, cx, cy, hw, hh), blocked = !sg || leaderCrossesLabels(sg);
+                for (var k = 0; k < placed.length && !blocked; k++) {
+                    var p = placed[k];
+                    if (p.obstacle && segHitsRect(sg[0], sg[1], sg[2], sg[3], p.x - p.hw - gap, p.y - p.hh - gap, p.x + p.hw + gap, p.y + p.hh + gap)) blocked = true;
+                }
+                if (blocked) continue;
+                var ex = Math.max(0, Math.abs(sg[2] - cx) - hw), ey = Math.max(0, Math.abs(sg[3] - cy) - hh);
+                if (Math.sqrt(ex * ex + ey * ey) < (o.minArrow || 0)) continue;
+                var spot = { res: { x: cx, y: cy, where: 'outside', away: true, leader: sg, scale: 1, alt: it.awayAlt || 0 }, hw: hw, hh: hh, far: crosses ? rad * 2.5 : rad };
+                if (!crosses) found = spot;
+                else { second = spot; secondRad = rad; }
+            }
+        }
+        return found || second;
+    }
+    /**
+     * Places a range's label outside the range, moving one other label within its own district if
+     * that brings the range's label a good deal closer (to 70% of the distance or less).
+     *
+     * @param {LabelItem} it - the range label
+     * @returns {Object|null} { res: Placement, hw, hh }, or null if there is no spot
+     */
+    function placeAwayMoving(it) {
+        var best = placeAway(it), reach = best ? best.far : (o.maxR || 0), move = null, k;
+        var near = [];
+        for (k = 0; k < placed.length; k++) {
+            var p = placed[k];
+            if (p.obstacle || items[p.idx].fixed || items[p.idx].away || out[p.idx].leader) continue;
+            if (Math.sqrt(Math.pow(p.x - it.x, 2) + Math.pow(p.y - it.y, 2)) < reach) near.push(p.idx);
+        }
+        for (var n = 0; n < near.length; n++) {
+            var idx = near[n], savePlaced = placed.slice(0), saveLeaders = leaders.slice(0), was = out[idx];
+            lift([idx]);
+            var tried = placeAway(it, reach * 0.7), spot = null;
+            if (tried && tried.far <= reach * 0.7 && (!move || tried.far < move.away.far)) {
+                placed.push({ x: tried.res.x, y: tried.res.y, hw: tried.hw, hh: tried.hh, idx: -2 });
+                leaders.push(tried.res.leader);
+                spot = clearPathSpot(idx);
+                if (spot && spot.where !== 'boundary') move = { idx: idx, spot: spot, away: tried };
+            }
+            placed = savePlaced; leaders = saveLeaders; out[idx] = was;
+        }
+        if (!move) return best;
+        lift([move.idx]);
+        put(move.idx, move.spot);
+        return move.away;
     }
     /**
      * Finds the best spot for one label: its own point, then inside its district, then partly
@@ -3337,7 +3568,7 @@ function resolveLabelsOnce(items, o, order) {
         var it = items[order[n]];
         reserved = [];
         if (it.fixed) {
-            for (i = 0; i < items.length; i++) if (i !== order[n])
+            for (i = 0; i < items.length; i++) if (i !== order[n] && !items[i].away)
                 reserved.push({ x: items[i].x, y: items[i].y, hw: items[i].w / 2, hh: items[i].h / 2 });
         }
         // Stay on the pole if it is clear; the selected label also stays when it
@@ -3350,7 +3581,10 @@ function resolveLabelsOnce(items, o, order) {
         // on its district (a callout: that gets a clean leader). Only if none
         // does, the fewest-line version with a clean leader.
         var pick = null, vers = it.alts && it.alts.length > 1 ? it.alts : null;
-        if (vers) {
+        if (it.callout && o.besideDot) pick = placeBeside(it);
+        else if (it.away) pick = placeAwayMoving(it);
+        if (pick) { /* placed */ }
+        else if (vers) {
             var fallback = null;
             for (var va = 0; va < vers.length && !pick; va++) {
                 var tr = placeOne(it, vers[va].w / 2, vers[va].h / 2), wh = tr.res.where;
@@ -3382,7 +3616,7 @@ function resolveLabelsOnce(items, o, order) {
     function chooseWraps() {
         for (var x = 0; x < items.length; x++) {
             var it = items[x], res = out[x];
-            if (!it.alts || it.alts.length < 2 || res.where === 'unresolved') continue;
+            if (!it.alts || it.alts.length < 2 || res.where === 'unresolved' || res.away || res.where === 'beside') continue;
             var sc = res.scale || 1, cur = res.alt !== undefined ? res.alt : (it.alt || 0), me = null, k;
             if (cur === 0) continue;
             for (k = 0; k < placed.length; k++) if (placed[k].idx === x) me = placed[k];
@@ -3471,7 +3705,7 @@ function resolveLabelsOnce(items, o, order) {
         for (var round = 0; round < 3; round++) {
             var improved = false;
             for (var x = 0; x < items.length; x++) {
-                if (items[x].fixed || out[x].where !== 'outside') continue;
+                if (items[x].fixed || out[x].away || out[x].where !== 'outside') continue;
                 if (tryRepair(x)) improved = true;
             }
             if (!improved) break;
@@ -4151,6 +4385,11 @@ function buildClassedSvg(o) {
         for (i = 0; i < o.leaders.length; i++) {
             var ld = o.leaders[i];
             out.push('    <line class="' + ld.classes + '" x1="' + X(ld.x1) + '" y1="' + Y(ld.y1) + '" x2="' + X(ld.x2) + '" y2="' + Y(ld.y2) + '"/>');
+            if (ld.arrow) {
+                var tips = [];
+                for (j = 0; j < ld.arrow.length; j++) tips.push(X(ld.arrow[j][0]) + ',' + Y(ld.arrow[j][1]));
+                out.push('    <polygon class="' + ld.classes.replace(/^leader leader-\d/, 'arrow') + '" points="' + tips.join(' ') + '"/>');
+            }
         }
         out.push('  </g>');
     }
@@ -4340,8 +4579,15 @@ function buildClassedSvg(o) {
     // Styles from the Styling section.
     var autoWidths = autoStrokeWidths(ab[2] - ab[0]);
     // 'auto' font size, dot size and precision, from the map's width.
-    var autoSizes = autoLabelSizes(ab[2] - ab[0]);
+    var autoSizes = autoLabelSizes(ab[2] - ab[0], opts.hideLabels);
     opts.fontSize = sizeFrom(opts.fontSize, autoSizes.font) * opts.fontScale;
+    var fontRaised = 0;   // MyCD: the size in pixels it would have been, if it was too small
+    if (opts.hideLabels) {
+        var mycdFrame = exportFrame(sb, [], export_margin, opts.canvas);
+        var ptPerPx = (mycdFrame.maxX - mycdFrame.minX) * scale / opts.canvas.width;
+        var enough = mycdFontSize(opts.fontSize, ptPerPx);
+        if (enough > opts.fontSize) { fontRaised = opts.fontSize / ptPerPx; opts.fontSize = Math.ceil(enough * 2) / 2; }
+    }
     opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
     opts.precision = sizeFrom(opts.precision, autoSizes.precision);
     var style;
@@ -4513,6 +4759,7 @@ function buildClassedSvg(o) {
     }
     exportPaths = exportPaths.concat(exportSelected);
 
+    var census = !opts.hideLabels;   // the Census map label styles; MyCD has its own rules
     // Every shape's rings and label point (found once per batch, see shapePole).
     markTime('other setup');
     var shapeRings = [], poles = [];
@@ -4529,7 +4776,7 @@ function buildClassedSvg(o) {
     // An automated batch has its own progress window.
     var progress = auto ? { update: function () {}, close: function () {} } : makeProgress(shapes.length);
     var placed = 0, noAttr = 0, noMatch = 0, failed = 0, wrapped = 0, overflow = 0, boldMissing = false;
-    var rangeWrapped = 0, rangeOverflow = 0;
+    var rangeWrapped = 0, rangeOverflow = 0, tight = 0, rangesOut = 0;
     var labelRecs = [];   // every label, for the overlap pass after this loop
     // Pass 1: create every label, plus a temporary frame for each other version
     // of its text (its wrapped forms), without letting Illustrator lay out text
@@ -4553,6 +4800,7 @@ function buildClassedSvg(o) {
                 selectedFound = true;
                 var t1 = label1From(shape.attr, opts.re1, opts.trimZeros1);
                 if (t1 === null) { noMatch++; continue; }
+                if (census && label_1_caps) t1.first = t1.first.toUpperCase();
                 var oneLine = t1.second === '' ? t1.first : t1.first + ' ' + t1.second;
                 var vers1 = [[oneLine]];
                 if (opts.wrap && t1.second !== '') vers1.push([t1.first, t1.second]);
@@ -4571,14 +4819,16 @@ function buildClassedSvg(o) {
                 if (shape.geoid === null && wrap_range_labels)
                     for (var nl = 2; ; nl++) { var tryLines = rangeLines(t2, nl); if (!tryLines) break; vers2.push(tryLines); }
                 lrec = { kind: 2, layer: layer2, versions: vers2, color: style.def.label, font: null, fixed: false,
-                    range: shape.geoid === null,
+                    range: shape.geoid === null, away: census && range_labels_outside && shape.geoid === null,
                     exp: { classes: 'label label-2' + (shape.geoid === null ? ' range-label' : '') + ' ' + key,
                            geoid: shape.geoid, name: shape.attr, x: pole.x, y: pole.y } };
             }
             lrec.key = key; lrec.pole = pole; lrec.rings = rings; lrec.pt = pt;
+            lrec.size = census ? labelShare(lrec.fixed, !!lrec.range, lrec.fixed || lrec.range ? 0 : shapeRoom(shape, rings, opts.precision / scale), opts.fontSize / scale) : 1;
+            if (lrec.size === label_tight_scale && lrec.size < 1) tight++;
             lrec.frames = [];
             for (var vi = 0; vi < lrec.versions.length; vi++)
-                lrec.frames.push(newLabelFrame(lrec.layer, lrec.versions[vi].join('\r'), opts.fontSize, lrec.color, lrec.font));
+                lrec.frames.push(newLabelFrame(lrec.layer, lrec.versions[vi].join('\r'), opts.fontSize * lrec.size, lrec.color, lrec.font));
             lrec.tf = lrec.frames[0];
             lrec.tf.name = key;
             pendingLabels.push(lrec);
@@ -4628,8 +4878,10 @@ function buildClassedSvg(o) {
             // MyCD tries every wrapping
             if (chosen > 0 || opts.hideLabels) alts = opts.hideLabels ? sizes : sizes.slice(0, chosen + 1);
         }
+        // Outside its range, a label goes on two lines if it can.
+        if (lr0.away) { alts = sizes; lr0.awayAlt = sizes.length > 1 ? 1 : 0; }
         if (chosen > 0) {
-            setFrameText(lr0.tf, lr0.versions[chosen].join('\r'), opts.fontSize, lr0.color, lr0.font);
+            setFrameText(lr0.tf, lr0.versions[chosen].join('\r'), opts.fontSize * lr0.size, lr0.color, lr0.font);
             anyRewrapped = true;
         }
         lr0.exp.lines = lr0.versions[chosen].slice(0);
@@ -4652,7 +4904,9 @@ function buildClassedSvg(o) {
     // line in the label's own text color. ----
     var shiftedIn = 0, shiftedOut = 0, unresolved = 0, crossing = 0, selMoved = '', exportLeaders = [], shrunk = 0, unwrapped = 0;
     var hiddenNames = [], defScale = 1, fullPx = 0, sizesUsed = [], smallest = 1;
-    if ((shift_overlapping_labels && labelRecs.length > 1) || marker || opts.hideLabels) {
+    var anyAway = false;
+    for (var aw = 0; aw < labelRecs.length; aw++) if (labelRecs[aw].away) anyAway = true;
+    if ((shift_overlapping_labels && labelRecs.length > 1) || marker || anyAway || opts.hideLabels) {
         // MyCD: how small a label may be, from the contrast of its text with the fill it sits on.
         // The PNG's scale turns points into pixels. The selected label stays at full size.
         if (opts.hideLabels) {
@@ -4665,6 +4919,7 @@ function buildClassedSvg(o) {
             var rec = labelRecs[lr], gbL = rec.tf.geometricBounds;
             items.push({ x: rec.pole.x, y: rec.pole.y, w: Math.abs(gbL[2] - gbL[0]) / scale, h: Math.abs(gbL[1] - gbL[3]) / scale,
                 rings: rec.rings, area: ringsArea(rec.rings), fixed: rec.fixed, range: !!rec.range, callout: !!rec.callout,
+                away: !!rec.away, awayAlt: rec.awayAlt || 0,
                 alts: rec.alts, alt: rec.alt || 0, minScale: rec.fixed ? 1 : defScale });
         }
         var area = labelArea(sb, export_margin, opts.canvas);
@@ -4679,7 +4934,8 @@ function buildClassedSvg(o) {
             // shortest leader, from the label's frame to its end: the text gap plus a visible line
             minLeader: (leader_text_gap + leader_min_length) * opts.fontSize / scale,
             // callouts prefer blank areas off the filled districts
-            preferBlank: callout_prefer_blank, blankReach: 3 });
+            preferBlank: callout_prefer_blank, blankReach: 3,
+            besideDot: callout_beside_dot, arrowDepth: 0.5 * opts.fontSize / scale, minArrow: 2.2 * opts.fontSize / scale });
         // MyCD: take the hidden labels out of the document and the export.
         for (var hi = spots.length - 1; hi >= 0; hi--) {
             if (spots[hi].where !== 'hidden') continue;
@@ -4703,19 +4959,17 @@ function buildClassedSvg(o) {
             if (spA.where === 'unresolved') continue;
             if (rcA.alts && spA.alt !== undefined && spA.alt !== rcA.alt) {
                 var altL = rcA.alts[spA.alt];
-                setFrameText(rcA.tf, altL.text.join('\r'), opts.fontSize, rcA.color, rcA.font);
+                setFrameText(rcA.tf, altL.text.join('\r'), opts.fontSize * rcA.size, rcA.color, rcA.font);
                 rcA.exp.lines = altL.text.slice(0);
-                if (spA.alt < rcA.alt) unwrapped++; else rangeWrapped++;
+                if (spA.away) { /* always on two lines outside its range */ }
+                else if (spA.alt < rcA.alt) unwrapped++; else rangeWrapped++;
                 changed[lr] = true;
             }
             var shrinkA = spA.scale && spA.scale < 1 ? spA.scale : 1;
             if (shrinkA < 1) {
-                rcA.tf.textRange.characterAttributes.size = opts.fontSize * shrinkA;
-                rcA.exp.sizeClass = 'size-' + Math.round(shrinkA * 1000);
-                rcA.exp.classes += ' ' + rcA.exp.sizeClass;
+                rcA.tf.textRange.characterAttributes.size = opts.fontSize * rcA.size * shrinkA;
+                rcA.shrink = shrinkA;
                 if (shrinkA < smallest) smallest = shrinkA;
-                for (var su = 0; su < sizesUsed.length && sizesUsed[su] !== shrinkA; su++) {}
-                if (su === sizesUsed.length) sizesUsed.push(shrinkA);
                 shrunk++; changed[lr] = true;
             }
             if (changed[lr]) anyChange = true;
@@ -4732,6 +4986,7 @@ function buildClassedSvg(o) {
             rc.exp.x = sp.x; rc.exp.y = sp.y;
             if (sp.where === 'pole') continue;
             if (rc.fixed) { if (!rc.callout) selMoved = sp.where; if (sp.where === 'beside') overflow = 0; }
+            else if (sp.away) rangesOut++;
             else if (sp.where === 'outside') shiftedOut++; else shiftedIn++;
             if (sp.crossing) crossing++;
             if (sp.leader) {
@@ -4744,6 +4999,8 @@ function buildClassedSvg(o) {
                 var tStart = tRects ? textLeaderStart(sp.leader[2], sp.leader[3], tRects, finalBoxes, lr) : null;
                 if (tStart) { sp.leader[0] = tStart[0]; sp.leader[1] = tStart[1]; }
                 sp.leader = gapLeader(sp.leader, leader_text_gap * opts.fontSize / scale);
+                var head = sp.away && range_label_arrow ? arrowHead(sp.leader, 0.45 * opts.fontSize / scale) : null;
+                if (head) sp.leader = head.line;
                 // Leader color = the label's text color (label 1 or label 2),
                 // unless leader_line_color names a color.
                 var lColor = leader_line_color === 'auto'
@@ -4755,9 +5012,26 @@ function buildClassedSvg(o) {
                 ln.strokeCap = StrokeCap.ROUNDENDCAP;
                 ln.name = 'leader ' + rc.key;
                 exportLeaders.push({ classes: 'leader ' + (rc.fixed ? 'leader-1 ' : 'leader-2 ') + rc.key,
-                    x1: sp.leader[0], y1: sp.leader[1], x2: sp.leader[2], y2: sp.leader[3] });
+                    x1: sp.leader[0], y1: sp.leader[1], x2: sp.leader[2], y2: sp.leader[3], arrow: head ? head.points : null });
+                if (head) {
+                    var tip = leaderLayer.pathItems.add(), corners = [];
+                    for (var tc = 0; tc < 3; tc++) corners.push(toAI(head.points[tc][0], head.points[tc][1]));
+                    tip.setEntirePath(corners);
+                    tip.closed = true;
+                    tip.stroked = false; tip.filled = true; tip.fillColor = rgb(lColor);
+                    tip.name = 'arrow ' + rc.key;
+                }
             }
         }
+    }
+    // Each size other than its kind's usual one gets a class in the exported SVG.
+    for (var sz = 0; sz < labelRecs.length; sz++) {
+        var rcS = labelRecs[sz], share = rcS.size * (rcS.shrink || 1);
+        if (share === (rcS.fixed && census ? selected_label_scale : 1)) continue;
+        rcS.exp.sizeClass = 'size-' + Math.round(share * 1000);
+        rcS.exp.classes += ' ' + rcS.exp.sizeClass;
+        for (var su = 0; su < sizesUsed.length && sizesUsed[su] !== share; su++) {}
+        if (su === sizesUsed.length) sizesUsed.push(share);
     }
     if (leaderLayer.pageItems.length === 0) leaderLayer.remove();
     markTime('moving + leaders');
@@ -4799,7 +5073,8 @@ function buildClassedSvg(o) {
                     defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
                     selFill: hexColor(selected_path_fill), selStroke: hexColor(selected_path_stroke_color), selWidth: style.sel.width,
                     defLabel: hexColor(default_label_fill), selLabel: hexColor(selected_label_fill),
-                    fontSize: opts.fontSize, bold: label_1_bold, fontFamily: css_font_family, shrink: label_shrink_max, sizes: opts.hideLabels ? sizesUsed : null,
+                    fontSize: opts.fontSize, bold: label_1_bold, italic: census && label_1_italic && label_1_bold, selScale: census ? selected_label_scale : 1,
+                    fontFamily: css_font_family, shrink: label_shrink_max, sizes: sizesUsed,
                     leaderColor: leader_line_color === 'auto' ? null : hexColor(leader_line_color),
                     leaderWidth: leader_line_width === 'auto' ? null : strokeWidthFrom(leader_line_width, style.def.width)
                 },
@@ -4905,6 +5180,9 @@ function buildClassedSvg(o) {
             (poleReplaced && opts.pointMethod === 'selective' ? ' ' + poleReplaced + ' shape(s) had too little room at the horizontal midpoint of the medial axis, so the pole of inaccessibility was used there.' :
             (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so a point toward the pole of inaccessibility was used there.' : ''))))))) +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their center to avoid overlapping, staying on their path.' : '') +
+        (fontRaised ? '\nLabels are ' + Math.round(fullPx * 10) / 10 + ' px in the PNG instead of ' + Math.round(fontRaised * 10) / 10 + ' px, which is too small for their contrast.' : '') +
+        (rangesOut ? '\n' + rangesOut + ' range label(s) placed outside their range, with ' + (range_label_arrow ? 'an arrow' : 'a line') + ' to it.' : '') +
+        (tight ? '\n' + tight + ' label(s) in tight districts set at ' + Math.round(label_tight_scale * 100) + '% of the font size.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line, so it doesn\'t cover other labels.' :
             (selMoved === 'beside' ? 'beside its district, which is too small to hold it.' : 'within its district so it doesn\'t cover other labels.')) : '') +
@@ -5073,7 +5351,8 @@ function buildClassedSvg(o) {
     var boldFontCache;
     /**
      * Finds the bold font for label 1, once per run: the bold style of the document's text
-     * font, then Myriad Pro Bold, then Arial Bold.
+     * font, then Myriad Pro Bold, then Arial Bold. For italics it looks for the bold italic
+     * styles first, and falls back to these.
      *
      * @returns {TextFont|null} the font, or null for the regular one
      */
@@ -5088,17 +5367,20 @@ function buildClassedSvg(o) {
             family = probe.textRange.characterAttributes.textFont.family;
             probe.remove();
         } catch (eProbe) {}
-        var fonts = app.textFonts, fallback = null;
+        var fonts = app.textFonts, fallback = null, upright = null, italic = label_1_italic && !opts.hideLabels;
         for (var i = 0; i < fonts.length && !boldFontCache; i++) {
             var f = fonts[i];
-            if (f.family === family && /^bold$/i.test(f.style)) boldFontCache = f;
+            if (italic && f.family === family && /^bold (italic|oblique|it)$/i.test(f.style)) boldFontCache = f;
+            else if (f.family === family && /^bold$/i.test(f.style)) { if (italic) upright = f; else boldFontCache = f; }
             else if (!fallback && f.family === family && /bold/i.test(f.style) && !/italic|oblique|semi|demi|extra|ultra|cond/i.test(f.style)) fallback = f;
         }
-        if (!boldFontCache) boldFontCache = fallback;
         var names = ['MyriadPro-Bold', 'Arial-BoldMT'];
+        if (italic) names = ['MyriadPro-BoldIt', 'Arial-BoldItalicMT'];
+        else if (!boldFontCache) boldFontCache = fallback;
         for (var n = 0; n < names.length && !boldFontCache; n++) {
             try { boldFontCache = app.textFonts.getByName(names[n]); } catch (eName) {}
         }
+        if (!boldFontCache) boldFontCache = upright || fallback;
         if (!boldFontCache) boldMissing = true;
         return boldFontCache;
     }
