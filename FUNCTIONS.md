@@ -272,6 +272,7 @@ A label to place, in SVG units.
 - `alt` (number): index of the wrapping in use
 - `bounds` (number[], optional): its shape's bounds, once worked out
 - `spots` (Array, optional): possible spots on its shape, once worked out
+- `firstPick` (Object, optional): the selected label's spot, once worked out
 - `away` (boolean, optional): true for a range label that goes outside its range
 - `awayAlt` (number, optional): index of the wrapping to use there
 - `minScale` (number, optional): with MyCD: the smallest size it may take, as a share of full size
@@ -289,6 +290,8 @@ Where a label goes.
 - `crossing` (boolean, optional): true if its leader crosses another label
 - `blank` (boolean, optional): true if it covers no district
 - `away` (boolean, optional): true for a range label placed outside its range
+- `aimed` (boolean, optional): true if the leader's start was chosen to run through a gap
+- `cost` (number, optional): how that spot was rated; lower is better
 
 ### Type: `PlacementOptions`
 
@@ -301,6 +304,7 @@ Options for resolveLabels, with lengths in SVG units.
 - `shrink` (number): most a label may shrink (0.07 = 7%)
 - `minLeader` (number): shortest leader allowed
 - `preferBlank` (boolean): callouts prefer blank areas
+- `leaderRoom` (number, optional): space the selected label's leader tries to keep from other labels; 0 = take the nearest spot
 - `besideDot` (boolean, optional): put a callout right beside its dot if there is room
 - `arrowDepth` (number, optional): how far inside a range the arrow from its label ends
 - `minArrow` (number, optional): shortest such arrow
@@ -1249,6 +1253,15 @@ Finds the point on any of the text's line boxes that is nearest to a point.
 - `rects` (TextRect[]): one { x0, y0, x1, y1 } per line of text
 - **Returns** (Point or null): the point, or null without boxes
 
+### `crossesBoxes(seg, boxes, own)`
+
+Tests whether a line crosses any label except its own.
+
+- `seg` (Segment): the line
+- `boxes` (Box[]): every label's box
+- `own` (number): index of the line's own label
+- **Returns** (boolean): true if it does
+
 ### `arrowHead(seg, length)`
 
 Works out the arrowhead for the end of a line, and where the line has to stop to meet it.
@@ -1476,6 +1489,48 @@ Does one placement pass: places each label in the given order, then tries to rem
 - `hh` (number): half its height
 - `edgesOnly` (boolean, optional): true to look only for borders the box crosses
 - **Returns** (boolean): true if it does
+
+### `copyPlacement(res)`
+
+*Helper inside `resolveLabelsOnce`.* Copies a position, so that later changes to one copy don't affect the other.
+
+- `res` (Placement): the position
+- **Returns** (Placement): the copy
+
+### `slideToGap(res, hw, hh)`
+
+*Helper inside `resolveLabelsOnce`.* Slides the selected label, once it needs a leader, to the spot where the leader runs best through the gaps between the other labels. It weighs the leader's length, how closely the leader passes other labels (o.leaderRoom), and how much of the label covers districts.
+
+- `res` (Placement): the position found so far, with its leader
+- `hw` (number): half the label's width
+- `hh` (number): half its height
+- **Returns** (Placement or null): the best position, or null if no spot is suitable
+
+### `boxDistance(px, py, p, w, h)`
+
+*Helper inside `slideToGap`.* Measures how far a point, or a box centered on it, is from a label.
+
+- `px` (number): point x
+- `py` (number): point y
+- `p` (Box): the label's box
+- `w` (number, optional): half the width of the box centered on the point
+- `h` (number, optional): half its height
+- **Returns** (number): the distance, 0 if they touch
+
+### `crowding(sx, sy)`
+
+*Helper inside `slideToGap`.* Adds up how closely a line passes the other labels.
+
+- `sx` (number): start x
+- `sy` (number): start y
+- **Returns** (number): the cost, 0 if it keeps o.leaderRoom from every label
+
+### `rate(cx, cy)`
+
+*Helper inside `slideToGap`.* Rates a spot, with the leader starting at each of several points along the label's edge nearest the district, and keeps the best.
+
+- `cx` (number): box center x
+- `cy` (number): box center y
 
 ### `blankShare(cx, cy, hw, hh)`
 

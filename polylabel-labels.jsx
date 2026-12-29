@@ -128,6 +128,7 @@ var label_shrink_max = 0.07;               // most a label may shrink to fit (0.
 
 // ---- Leader lines ----
 var leader_text_gap = 0.1;                 // gap between the line and the text, as a share of the font size
+var leader_clearance = 0.8;                // space the selected label's leader tries to keep from other labels, as a fraction of the font size; 0 = take the nearest spot
 var leader_min_length = 0.5;               // shortest line allowed, as a share of the font size
 
 // ---- Ranges ----
@@ -1627,6 +1628,7 @@ function shapeTriangles(rings) {
  * @property {number} alt - index of the wrapping in use
  * @property {number[]} [bounds] - its shape's bounds, once worked out
  * @property {Array} [spots] - possible spots on its shape, once worked out
+ * @property {Object} [firstPick] - the selected label's spot, once worked out
  * @property {boolean} [away] - true for a range label that goes outside its range
  * @property {number} [awayAlt] - index of the wrapping to use there
  * @property {number} [minScale] - with MyCD: the smallest size it may take, as a share of full size
@@ -1647,6 +1649,8 @@ function shapeTriangles(rings) {
  * @property {boolean} [crossing] - true if its leader crosses another label
  * @property {boolean} [blank] - true if it covers no district
  * @property {boolean} [away] - true for a range label placed outside its range
+ * @property {boolean} [aimed] - true if the leader's start was chosen to run through a gap
+ * @property {number} [cost] - how that spot was rated; lower is better
  */
 
 /**
@@ -1660,6 +1664,8 @@ function shapeTriangles(rings) {
  * @property {number} shrink - most a label may shrink (0.07 = 7%)
  * @property {number} minLeader - shortest leader allowed
  * @property {boolean} preferBlank - callouts prefer blank areas
+ * @property {number} [leaderRoom] - space the selected label's leader tries to keep from other
+ *   labels; 0 = take the nearest spot
  * @property {boolean} [besideDot] - put a callout right beside its dot if there is room
  * @property {number} [arrowDepth] - how far inside a range the arrow from its label ends
  * @property {number} [minArrow] - shortest such arrow
@@ -2752,6 +2758,21 @@ function nearestOnRects(px, py, rects) {
 }
 
 /**
+ * Tests whether a line crosses any label except its own.
+ *
+ * @param {Segment} seg - the line
+ * @param {Box[]} boxes - every label's box
+ * @param {number} own - index of the line's own label
+ * @returns {boolean} true if it does
+ */
+function crossesBoxes(seg, boxes, own) {
+    for (var k = 0; k < boxes.length; k++) {
+        var p = boxes[k];
+        if (k !== own && segHitsRect(seg[0], seg[1], seg[2], seg[3], p.x - p.hw, p.y - p.hh, p.x + p.hw, p.y + p.hh)) return true;
+    }
+    return false;
+}
+/**
  * Works out the arrowhead for the end of a line, and where the line has to stop to meet it.
  *
  * @param {Segment} seg - the line, [x1, y1, x2, y2], ending at the arrow's tip
@@ -3305,6 +3326,114 @@ function resolveLabelsOnce(items, o, order) {
         return false;
     }
     /**
+     * Copies a position, so that later changes to one copy don't affect the other.
+     *
+     * @param {Placement} res - the position
+     * @returns {Placement} the copy
+     */
+    function copyPlacement(res) {
+        var r = {}, key;
+        for (key in res) r[key] = res[key];
+        if (res.leader) r.leader = res.leader.slice(0, 4);
+        return r;
+    }
+    /**
+     * Slides the selected label, once it needs a leader, to the spot where the leader runs best
+     * through the gaps between the other labels. It weighs the leader's length, how closely the
+     * leader passes other labels (o.leaderRoom), and how much of the label covers districts.
+     *
+     * @param {Placement} res - the position found so far, with its leader
+     * @param {number} hw - half the label's width
+     * @param {number} hh - half its height
+     * @returns {Placement|null} the best position, or null if no spot is suitable
+     */
+    function slideToGap(res, hw, hh) {
+        var ex = res.leader[2], ey = res.leader[3], em = o.leaderRoom, best = null, low = Infinity;
+        var span = Math.sqrt(Math.pow(res.leader[0] - ex, 2) + Math.pow(res.leader[1] - ey, 2)), reach = 1.6 * span + 2 * em, near = [], k;
+        for (k = 0; k < reserved.length; k++) {
+            var q = reserved[k];
+            if (Math.abs(q.x - ex) < reach + q.hw + em && Math.abs(q.y - ey) < reach + q.hh + em) near.push(q);
+        }
+        /**
+         * Measures how far a point, or a box centered on it, is from a label.
+         *
+         * @param {number} px - point x
+         * @param {number} py - point y
+         * @param {Box} p - the label's box
+         * @param {number} [w=0] - half the width of the box centered on the point
+         * @param {number} [h=0] - half its height
+         * @returns {number} the distance, 0 if they touch
+         */
+        function boxDistance(px, py, p, w, h) {
+            var dx = Math.max(0, Math.abs(px - p.x) - p.hw - (w || 0)), dy = Math.max(0, Math.abs(py - p.y) - p.hh - (h || 0));
+            return Math.sqrt(dx * dx + dy * dy);
+        }
+        /**
+         * Adds up how closely a line passes the other labels.
+         *
+         * @param {number} sx - start x
+         * @param {number} sy - start y
+         * @returns {number} the cost, 0 if it keeps o.leaderRoom from every label
+         */
+        function crowding(sx, sy) {
+            var cost = 0;
+            for (var m = 0; m < near.length; m++) {
+                // a label close to the leader's end can't be avoided, so only a closer pass counts
+                var p = near[m], least = Math.min(em, boxDistance(ex, ey, p)), end = least;
+                if (Math.min(sx, ex) - p.x > p.hw + em || p.x - Math.max(sx, ex) > p.hw + em || Math.min(sy, ey) - p.y > p.hh + em || p.y - Math.max(sy, ey) > p.hh + em) continue;
+                for (var n = 0; n <= 14; n++) {
+                    least = Math.min(least, boxDistance(sx + (ex - sx) * n / 14, sy + (ey - sy) * n / 14, p));
+                }
+                cost += 4 * (end - least) / em;
+            }
+            return cost;
+        }
+        /**
+         * Rates a spot, with the leader starting at each of several points along the label's edge
+         * nearest the district, and keeps the best.
+         *
+         * @param {number} cx - box center x
+         * @param {number} cy - box center y
+         */
+        function rate(cx, cy) {
+            var sx0 = Math.max(cx - hw, Math.min(cx + hw, ex)), sy = Math.max(cy - hh, Math.min(cy + hh, ey));
+            var short = Math.sqrt((ex - sx0) * (ex - sx0) + (ey - sy) * (ey - sy));
+            if (short < (o.minLeader || 0) || short / em >= low) return;
+            if (!clear(cx, cy, hw, hh) || !clearOf(cx, cy, hw, hh, reserved)) return;
+            var off = blankShare(cx, cy, hw, hh), base = 1.5 * (1 - off);
+            if (res.blank && off < 1) return;
+            // stay on the side of the district found first, if both are as good
+            if ((cy - ey) * (res.y - ey) < 0) base += 3;
+            // leave the neighbors room to shift
+            for (var m = 0; m < near.length; m++) base += 0.7 * (1 - Math.min(em, boxDistance(cx, cy, near[m], hw, hh)) / em);
+            if (base + short / em >= low) return;
+            for (var a = -4; a <= 3; a++) {
+                // a = -4: the nearest point; the rest are spread along the top or bottom edge
+                if (a > -4 && sy === ey) break;
+                var sx = a === -4 ? sx0 : cx + a * 0.3 * hw;
+                var cost = base + Math.sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)) / em;
+                // the label should lean the way its line does, not hang back over the district
+                if ((sx - ex) * (cx - sx) < 0) cost += Math.min(1, Math.abs(sx - ex) / em) * Math.abs(cx - sx) / hw;
+                if (cost >= low) continue;
+                var sg = [sx, sy, ex, ey];
+                cost += crowding(sx, sy);
+                if (cost >= low || segHitsBoxes(sg, reserved) || leaderCrossesLabels(sg)) continue;
+                low = cost;
+                best = { x: cx, y: cy, where: 'outside', leader: sg, aimed: true, blank: res.blank, cost: cost };
+            }
+        }
+        rate(res.x, res.y);
+        // a coarse search, then a finer one around the best spot
+        var x, y;
+        for (y = ey - reach - hh; y <= ey + reach + hh; y += hh)
+            for (x = ex - reach - hw; x <= ex + reach + hw; x += hh) rate(x, y);
+        if (best) {
+            var bx = best.x, by = best.y;
+            for (y = -3; y <= 3; y++) for (x = -3; x <= 3; x++) if (x || y) rate(bx + x * hh / 4, by + y * hh / 4);
+        }
+        return best;
+    }
+    /**
      * Works out how much of a box is off the map.
      *
      * @param {number} cx - box center x
@@ -3561,6 +3690,17 @@ function resolveLabelsOnce(items, o, order) {
                     }
                 }
             }
+            if (it.fixed && o.leaderRoom && res.where === 'outside' && res.leader && !res.crossing) {
+                // Every allowed size is tried; a smaller one has to give a better gap.
+                var from = res, lowest = Infinity;
+                for (var sl = 0; sl < steps.length; sl++) {
+                    var slid = slideToGap(from, hw0 * steps[sl], hh0 * steps[sl]);
+                    if (!slid || slid.cost + 0.2 * sl >= lowest) continue;
+                    lowest = slid.cost + 0.2 * sl;
+                    slid.scale = steps[sl];
+                    res = slid; hw = hw0 * steps[sl]; hh = hh0 * steps[sl];
+                }
+            }
         return { res: res, hw: hw, hh: hh };
     }
 
@@ -3581,7 +3721,10 @@ function resolveLabelsOnce(items, o, order) {
         // on its district (a callout: that gets a clean leader). Only if none
         // does, the fewest-line version with a clean leader.
         var pick = null, vers = it.alts && it.alts.length > 1 ? it.alts : null;
-        if (it.callout && o.besideDot) pick = placeBeside(it);
+        // The selected label comes first, so its spot is the same in every pass: find it once.
+        var kept = it.fixed && n === 0 && it.firstPick && it.firstPick.bounds === o.bounds ? it.firstPick : null;
+        if (kept) pick = { res: copyPlacement(kept.res), hw: kept.hw, hh: kept.hh };
+        else if (it.callout && o.besideDot) pick = placeBeside(it);
         else if (it.away) pick = placeAwayMoving(it);
         if (pick) { /* placed */ }
         else if (vers) {
@@ -3598,6 +3741,7 @@ function resolveLabelsOnce(items, o, order) {
         } else {
             pick = placeOne(it, it.w / 2, it.h / 2);
         }
+        if (it.fixed && n === 0 && !kept) it.firstPick = { res: copyPlacement(pick.res), hw: pick.hw, hh: pick.hh, bounds: o.bounds };
         var res = pick.res;
         placed.push({ x: res.x, y: res.y, hw: pick.hw, hh: pick.hh, idx: order[n] });
         if (res.leader) { res.leader.idx = order[n]; leaders.push(res.leader); }
@@ -4935,6 +5079,7 @@ function buildClassedSvg(o) {
             minLeader: (leader_text_gap + leader_min_length) * opts.fontSize / scale,
             // callouts prefer blank areas off the filled districts
             preferBlank: callout_prefer_blank, blankReach: 3,
+            leaderRoom: Math.max(0, leader_clearance) * opts.fontSize / scale,
             besideDot: callout_beside_dot, arrowDepth: 0.5 * opts.fontSize / scale, minArrow: 2.2 * opts.fontSize / scale });
         // MyCD: take the hidden labels out of the document and the export.
         for (var hi = spots.length - 1; hi >= 0; hi--) {
@@ -4996,7 +5141,10 @@ function buildClassedSvg(o) {
                 // The nearest point on the text whose line to the leader's end
                 // crosses no other label; if none, the start found during
                 // placement (the frame's edge).
-                var tStart = tRects ? textLeaderStart(sp.leader[2], sp.leader[3], tRects, finalBoxes, lr) : null;
+                // A selected label moved to a gap keeps the start chosen for it.
+                var tStart = !tRects ? null : (sp.aimed ? nearestOnRects(sp.leader[0], sp.leader[1], tRects)
+                    : textLeaderStart(sp.leader[2], sp.leader[3], tRects, finalBoxes, lr));
+                if (tStart && sp.aimed && crossesBoxes([tStart[0], tStart[1], sp.leader[2], sp.leader[3]], finalBoxes, lr)) tStart = null;
                 if (tStart) { sp.leader[0] = tStart[0]; sp.leader[1] = tStart[1]; }
                 sp.leader = gapLeader(sp.leader, leader_text_gap * opts.fontSize / scale);
                 var head = sp.away && range_label_arrow ? arrowHead(sp.leader, 0.45 * opts.fontSize / scale) : null;

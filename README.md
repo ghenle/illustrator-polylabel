@@ -258,6 +258,12 @@ Sideways moves are preferred: vertical distance counts double.
 
 - Its label stays on the starting point if it fits inside the district there, or if it covers no other label's starting point. Otherwise it moves.
 - Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
+- **If it needs a leader line,** the label slides to where the line runs best through the gaps between the other labels. The line may slant, and may start anywhere along the near edge of the text. The script weighs these together:
+  - a short line
+  - space between the line and the labels it passes (`leader_clearance`)
+  - space between this label and its neighbors
+  - a blank area rather than districts behind the text
+  - staying on the side of the district where the nearest clear spot was, and leaning the same way as the line
 - **Inside a range:** the district's path is not drawn. A dot marks its starting point, and the label goes right beside the dot with no leader line. It prefers a blank area, such as the ocean, and the left or right of the dot. If there is no room beside the dot without covering another label's starting point, the label goes farther away, with a leader line to the dot.
 
 ### Ranges
@@ -393,6 +399,7 @@ You can use the script without changing any of these. They are in the **Settings
 | `middot_size` | `0.68` | Dot diameter, as a multiple of the font size |
 | `leader_line_color`, `leader_line_width` | `'auto'` | Leader color and width; `'auto'` = the label's text color and the district's border width |
 | `leader_text_gap` | `0.1` | Gap between text and leader, as a fraction of the font size |
+| `leader_clearance` | `0.8` | Space the selected label's leader tries to keep from other labels, as a fraction of the font size. `0` = take the nearest spot |
 | `leader_min_length` | `0.5` | Shortest visible leader, as a fraction of the font size |
 | `export_classed_svg`, `export_png` | `true`, `true` | Whether the SVG and PNG boxes start ticked |
 | `export_margin` | `0.05` | Blank margin on every side of the SVG and PNG, as a fraction of the map's longer side. `0` = none |
