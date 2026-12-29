@@ -1,15 +1,12 @@
 ﻿/**
  * @file polylabel-labels.jsx — Adobe Illustrator (ExtendScript, ES3)
  *
- * Labels each shape of a Census SVG at the horizontal midpoint of its medial axis
- * (the line down its center) or, where that is too close to the shape's edge, at its
- * "pole of inaccessibility" (the point inside the shape farthest from its edges). The
- * pole is found with a port of Mapbox's polylabel
- * (https://github.com/mapbox/polylabel, ISC license). The setup screen also
- * offers a point between the geographic midpoint (the center of the shape's area) and
- * the pole (Hybrid), the halfway point of the medial axis, a point between that and
- * the pole (Weighted), its straight skeleton or its triangulation, or the pole or the
- * unaltered geographic midpoint for every shape.
+ * Labels each shape of a Census SVG midway between the middle of its medial axis (the
+ * line down its center) and its "pole of inaccessibility" (the point inside the shape
+ * farthest from its edges), or at the middle of the medial axis where the line between
+ * them runs too close to an edge. This is the Weighted method. The pole is found with a
+ * port of Mapbox's polylabel (https://github.com/mapbox/polylabel, ISC license). The
+ * setup screen offers seven other methods; see label_point_method below.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -113,7 +110,7 @@ var statefp_attribute = 'fme:STATEFP';     // State Attribute: the state's code,
 //                inward at the same speed; the pole where that is too close to its edge
 //   'triangles'  constrained Delaunay triangulation: the center of the largest triangle with
 //                enough room, when the district is divided into triangles between its corners
-var label_point_method = 'selective';
+var label_point_method = 'weighted';
 // (setup screen) Weighted only: how far along the line, in percent. 0 = at the medial axis
 // point, 100 = at the pole.
 var weighted_position = 50;

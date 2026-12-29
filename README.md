@@ -2,7 +2,7 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at the horizontal midpoint of its district's *medial axis* (the line down its center). Where that is too close to the district's edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Seven other methods are available, including the district's *geographic midpoint* (the center of its area) and points between these.
+An Adobe Illustrator script that labels US Census congressional district maps. It starts each label midway between the middle of its district's *medial axis* (the line down its center) and its *pole of inaccessibility* (the point farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). Where the line between those two points runs too close to an edge, it starts the label at the middle of the medial axis. It then moves labels only where they would collide. Seven other methods are available, including the district's *geographic midpoint* (the center of its area).
 
 The script also colors the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
@@ -137,9 +137,9 @@ All labels start at the same font size, which scales with the width of the map.
 
   | Method | Label point |
   |---|---|
-  | Selective (default) | The horizontal midpoint of the medial axis: the point on the shape's spine midway between the spine's left and right ends. Where that is too close to the shape's edge, the pole of inaccessibility. |
+  | Selective | The horizontal midpoint of the medial axis: the point on the shape's spine midway between the spine's left and right ends. Where that is too close to the shape's edge, the pole of inaccessibility. |
   | Hybrid | The geographic midpoint, or where that is outside the shape or too close to its edge, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
-  | Weighted | A point part of the way along a straight line from the medial axis point (see Medial axis below) to the pole of inaccessibility, set by **Weight (%)**: 0 is the medial axis point and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, the medial axis point is used instead. |
+  | Weighted (default, at 50%) | A point part of the way along a straight line from the medial axis point (see Medial axis below) to the pole of inaccessibility, set by **Weight (%)**: 0 is the medial axis point and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, the medial axis point is used instead. |
   | Geographic midpoint | **For testing only.** The midpoint, unaltered. In a curved shape it can be outside the shape. |
   | Pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. A label there is as clear of the edges as it can be. |
   | Medial axis | Halfway along the shape's spine, the longest line down its center. If that is too close to the edge, the nearest point along the spine with enough room. |
@@ -153,7 +153,7 @@ All labels start at the same font size, which scales with the width of the map.
 
 #### Choosing a method
 
-Start with Selective. Try another if labels don't sit where you want them:
+Start with Weighted at 50%. It came closest to the labels on a Census Bureau map of California: 29 of 33 finished labels were within one label height, compared with 20 to 24 for Geographic midpoint, Hybrid, Pole of inaccessibility and Selective. That is one state, so another method may suit a different one better:
 
 | If you want | Try |
 |---|---|
@@ -356,7 +356,7 @@ You can use the script without changing any of these. They are in the **Settings
 | `label_gap` | `0.15` | Space between labels, as a fraction of the font size |
 | `label_shrink_max` | `0.07` | Most a label may shrink (0.07 = 7%) |
 | `horizontal_preference` | `2` | How many times its length a vertical move counts |
-| `label_point_method` | `'selective'` | Starting choice for the label point: `'selective'`, `'hybrid'`, `'weighted'`, `'midpoint'`, `'pole'`, `'medial'`, `'skeleton'` or `'triangles'` |
+| `label_point_method` | `'weighted'` | Starting choice for the label point: `'selective'`, `'hybrid'`, `'weighted'`, `'midpoint'`, `'pole'`, `'medial'`, `'skeleton'` or `'triangles'` |
 | `weighted_position` | `50` | Weighted: starting value for how far the point is from the medial axis point to the pole of inaccessibility, in percent |
 | `selective_min_clearance` | `0.5` | Every method except Geographic midpoint and Pole of inaccessibility: least distance to the edge a label point needs, as a share of the pole of inaccessibility's. Higher values replace a method's first choice more often |
 | `prefer_largest_polygon` | `true` | Label a multi-part shape at its largest polygon |
@@ -381,12 +381,12 @@ You can use the script without changing any of these. They are in the **Settings
 
 ## Tested maps
 
-The placement rules were checked on every district and the whole state of three maps, outside Illustrator and with estimated text widths, using the Selective method:
+The placement rules were checked on every district and the whole state of three maps, outside Illustrator and with estimated text widths, using the Weighted method at 50%:
 
 | State | Districts | Ranges | Leader lines per map | Labels hidden with MyCD |
 |---|---|---|---|---|
 | Alabama | 7 | No | 0 | 0 |
-| California | 52 | Yes | 0 to 1 | 6 to 9 |
+| California | 52 | Yes | 0 to 1 | 6 to 8 |
 | Texas | 38 | No | 0 to 1 | 7 to 10 |
 
 No labels overlapped, no leader line crossed a label, and no label entered the margin.
