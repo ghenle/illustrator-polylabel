@@ -5,7 +5,7 @@ Every named function in `polylabel-labels.jsx`, grouped by what it does, with th
 **Terms used below**
 
 - **Ring:** one closed outline. A shape is an array of rings; a ring inside another is a hole.
-- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the center of its area), the middle of its medial axis, a point between two of these, or the result of another method, depending on the method chosen. Names in the code call any of them the pole.
+- **Label point:** where a shape's label starts: its pole of inaccessibility (the point farthest from its edges), its geographic midpoint (the center of its area), a point on its medial axis (the line down its center), a point between two of these, or the result of another method, depending on the method chosen. Names in the code call any of them the pole.
 - **SVG units** are the coordinates in the source SVG, with y running down. **Points** are Illustrator's, with y running up.
 - **Label 1** is the selected district's label. **Label 2** is every other label.
 - **Leader:** a line joining a moved label to its district.
@@ -631,11 +631,11 @@ Builds the exported SVG's style block from the colors, widths and font settings.
 
 ### `selectivePoint(rings, pole)`
 
-Selective: the geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge (see `farEnough`).
+Selective: the horizontal midpoint of the medial axis (see `medialHorizontalMidpoint`), or the pole of inaccessibility where that is too close to the shape's edge (see `farEnough`). 
 
 - `rings` (Rings): the shape's outlines
 - `pole` (Pole): the shape's pole of inaccessibility
-- **Returns** (Pole): the label point, with replaced = true if it isn't the midpoint
+- **Returns** (Pole): the label point, with replaced = true if it is the pole
 
 ### `hybridPoint(rings, pole)`
 
@@ -758,6 +758,13 @@ Finds the middle of a shape's medial axis: the point halfway along its spine. If
 - `rings` (Rings): the shape's outlines
 - `pole` (Pole): the shape's pole of inaccessibility
 - **Returns** (Pole): the point, with replaced = true if it isn't the halfway point
+
+### `medialHorizontalMidpoint(rings)`
+
+Finds the horizontal midpoint of a shape's medial axis: the point on its spine midway between the spine's left and right ends. Where a winding spine passes that position more than once, the point with the most room around it is used. 
+
+- `rings` (Rings): the shape's outlines
+- **Returns** (Pole or null): the point, or null if the shape has no spine
 
 ### `medialSpine(rings)`
 

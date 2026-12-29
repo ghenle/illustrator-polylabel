@@ -1,14 +1,15 @@
 ﻿/**
  * @file polylabel-labels.jsx — Adobe Illustrator (ExtendScript, ES3)
  *
- * Labels each shape of a Census SVG at its geographic midpoint (the center of its
- * area) or, where that is outside the shape or too close to its edge, at its "pole
- * of inaccessibility" (the point inside the shape farthest from its edges). The
+ * Labels each shape of a Census SVG at the horizontal midpoint of its medial axis
+ * (the line down its center) or, where that is too close to the shape's edge, at its
+ * "pole of inaccessibility" (the point inside the shape farthest from its edges). The
  * pole is found with a port of Mapbox's polylabel
  * (https://github.com/mapbox/polylabel, ISC license). The setup screen also
- * offers a point between the two (Hybrid), the middle of the shape's medial axis,
- * a point between that and the pole (Weighted), its straight skeleton or its
- * triangulation, or the pole or the unaltered midpoint for every shape.
+ * offers a point between the geographic midpoint (the center of the shape's area) and
+ * the pole (Hybrid), the halfway point of the medial axis, a point between that and
+ * the pole (Weighted), its straight skeleton or its triangulation, or the pole or the
+ * unaltered geographic midpoint for every shape.
  *
  * Label text comes from an attribute on each SVG <path>, by default fme:NAMELSAD
  * (e.g. "Congressional District 07"). Illustrator drops such attributes when it
@@ -95,10 +96,12 @@ var statefp_attribute = 'fme:STATEFP';     // State Attribute: the state's code,
 
 // ---- Where labels go ----
 // (setup screen) Where each label starts:
-//   'selective'  the geographic midpoint (the center of the district's area), or the pole
-//                where the midpoint is outside the district or too close to its edge
-//   'hybrid'     the same, but instead of going all the way to the pole, the nearest point
-//                to the midpoint with enough room, on the line between the two
+//   'selective'  the horizontal midpoint of the medial axis: the point on the district's spine
+//                midway between its left and right ends; the pole where that is too close to
+//                the district's edge
+//   'hybrid'     the geographic midpoint (the center of the district's area), or where that is
+//                outside the district or too close to its edge, the nearest point to it with
+//                enough room, on the line to the pole
 //   'weighted'   part of the way (see weighted_position) along the line from the 'medial' point to
 //                the pole, if every point of it has enough room; otherwise the same as 'medial'
 //   'medial'     medial axis: halfway along the district's spine, the longest line down its
@@ -535,7 +538,7 @@ function buildCss(css) {
 // The setup screen's choices for finding label points. Those with mix: true combine other
 // methods; the setup screen marks them.
 var LABEL_POINT_METHODS = [
-    { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the geographic midpoint, or the pole of inaccessibility if that is outside or too near an edge.' },
+    { id: 'selective', mix: true, text: 'Selective', hint: 'Mix: the horizontal midpoint of the medial axis, or the pole of inaccessibility if that is too near an edge.' },
     { id: 'hybrid', mix: true, text: 'Hybrid', hint: 'Mix: the nearest point to the midpoint that isn\'t near an edge, on a line to the pole of inaccessibility.' },
     { id: 'weighted', mix: true, text: 'Weighted', hint: 'Mix: part of the way from the medial axis point to the pole of inaccessibility, if that line stays clear of the edges.' },
     { id: 'midpoint', text: 'Geographic midpoint', hint: 'For testing only, not finished maps: the unaltered center of the area, which can be outside the district.' },
@@ -546,15 +549,15 @@ var LABEL_POINT_METHODS = [
 ];
 
 /**
- * Selective: the geographic midpoint, or the pole of inaccessibility where the midpoint is
- * outside the shape or too close to its edge (see farEnough).
+ * Selective: the horizontal midpoint of the medial axis (see medialHorizontalMidpoint), or the
+ * pole of inaccessibility where that is too close to the shape's edge (see farEnough).
  *
  * @param {Rings} rings - the shape's outlines
  * @param {Pole} pole - the shape's pole of inaccessibility
- * @returns {Pole} the label point, with replaced = true if it isn't the midpoint
+ * @returns {Pole} the label point, with replaced = true if it is the pole
  */
 function selectivePoint(rings, pole) {
-    var mid = shapeMidpoint(rings);
+    var mid = medialHorizontalMidpoint(rings);
     if (farEnough(mid, pole)) return mid;
     pole.replaced = true;
     return pole;
@@ -942,6 +945,31 @@ function medialPoint(rings, pole) {
     }
     pole.replaced = true;
     return pole;
+}
+
+/**
+ * Finds the horizontal midpoint of a shape's medial axis: the point on its spine midway between
+ * the spine's left and right ends. Where a winding spine passes that position more than once,
+ * the point with the most room around it is used.
+ *
+ * @param {Rings} rings - the shape's outlines
+ * @returns {Pole|null} the point, or null if the shape has no spine
+ */
+function medialHorizontalMidpoint(rings) {
+    var spine = medialSpine(rings), used = labeledRings(rings), left = Infinity, right = -Infinity, best = null, i;
+    for (i = 0; i < spine.length; i++) {
+        left = Math.min(left, spine[i].x);
+        right = Math.max(right, spine[i].x);
+    }
+    var middle = (left + right) / 2;
+    for (i = 0; i < spine.length; i++) {
+        var a = spine[i ? i - 1 : 0], b = spine[i];
+        if ((a.x - middle) * (b.x - middle) > 0) continue;
+        var t = b.x === a.x ? 0 : (middle - a.x) / (b.x - a.x), y = a.y + (b.y - a.y) * t;
+        var d = pointToPolygonDist(middle, y, used);
+        if (!best || d > best.distance) best = { x: middle, y: y, distance: d };
+    }
+    return best;
 }
 
 /**
@@ -4877,8 +4905,8 @@ function buildClassedSvg(o) {
             (poleReplaced && opts.pointMethod === 'midpoint' ? ' ' + poleReplaced + ' midpoint(s) are outside their shape and were left there.' :
             (poleReplaced && opts.pointMethod === 'skeleton' ? ' ' + poleReplaced + ' shape(s) had too little room at the peak of the straight skeleton, so the pole of inaccessibility was used there.' :
             (poleReplaced && opts.pointMethod === 'triangles' ? ' ' + poleReplaced + ' shape(s) had too little room in their largest triangle, so the next largest with enough room was used there.' :
-            (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so ' +
-            (opts.pointMethod === 'hybrid' ? 'a point toward the pole of inaccessibility' : 'the pole of inaccessibility') + ' was used there.' : '')))))) +
+            (poleReplaced && opts.pointMethod === 'selective' ? ' ' + poleReplaced + ' shape(s) had too little room at the horizontal midpoint of the medial axis, so the pole of inaccessibility was used there.' :
+            (poleReplaced ? ' ' + poleReplaced + ' midpoint(s) fell outside their shape or too close to its edge, so a point toward the pole of inaccessibility was used there.' : ''))))))) +
         (shiftedIn ? '\n' + shiftedIn + ' label(s) moved off their center to avoid overlapping, staying on their path.' : '') +
         (shiftedOut ? '\n' + shiftedOut + ' label(s) had no clear spot on their path: moved to the nearest clear area with a leader line.' : '') +
         (selMoved ? '\nThe selected label moved ' + (selMoved === 'outside' ? 'off its district, with a leader line, so it doesn\'t cover other labels.' :

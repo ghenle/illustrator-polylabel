@@ -2,7 +2,7 @@
 
 ## Overview
 
-An Adobe Illustrator script that labels US Census congressional district maps. It places each label at its district's *geographic midpoint* (the center of its area). Where that is outside the district or too close to its edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Seven other methods are available, including the middle of the district's *medial axis* (its spine) and points between these.
+An Adobe Illustrator script that labels US Census congressional district maps. It places each label at the horizontal midpoint of its district's *medial axis* (the line down its center). Where that is too close to the district's edge, it uses the *pole of inaccessibility* (the point inside the shape farthest from its edges), found with a port of Mapbox's [polylabel](https://github.com/mapbox/polylabel). It then moves labels only where they would collide. Seven other methods are available, including the district's *geographic midpoint* (the center of its area) and points between these.
 
 The script also colors the map, highlights one selected district, and exports an SVG styled with CSS classes and a PNG. It can do this for every district in a state in one batch.
 
@@ -137,8 +137,8 @@ All labels start at the same font size, which scales with the width of the map.
 
   | Method | Label point |
   |---|---|
-  | Selective (default) | The geographic midpoint, or the pole of inaccessibility where the midpoint is outside the shape or too close to its edge. |
-  | Hybrid | The same, but where the midpoint is unsuitable, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
+  | Selective (default) | The horizontal midpoint of the medial axis: the point on the shape's spine midway between the spine's left and right ends. Where that is too close to the shape's edge, the pole of inaccessibility. |
+  | Hybrid | The geographic midpoint, or where that is outside the shape or too close to its edge, the nearest suitable point to it on a straight line to the pole of inaccessibility. |
   | Weighted | A point part of the way along a straight line from the medial axis point (see Medial axis below) to the pole of inaccessibility, set by **Weight (%)**: 0 is the medial axis point and 100 is the pole of inaccessibility. If any of the line is outside the shape or too close to its edge, the medial axis point is used instead. |
   | Geographic midpoint | **For testing only.** The midpoint, unaltered. In a curved shape it can be outside the shape. |
   | Pole of inaccessibility | The point inside the shape farthest from its edges, found by polylabel. A label there is as clear of the edges as it can be. |
@@ -147,8 +147,8 @@ All labels start at the same font size, which scales with the width of the map.
   | Constrained Delaunay triangulation | The center of the largest triangle when the shape is divided into triangles between its corners. If that is too close to the edge, the next largest with enough room. |
 
 - The geographic midpoint is the center of the shape's area on the map, its balance point. It is worked out from the map's own coordinates, because the SVG holds no latitude or longitude.
-- In a curved district, the midpoint can fall outside the shape. Selective and Hybrid then use another point. The Geographic midpoint method leaves the label there: it has no leader line unless it is moved, so it may look as if it belongs to a neighbor. The run summary says how many shapes were affected.
-- A point is too close when its distance to the nearest edge is less than half the pole of inaccessibility's (`selective_min_clearance`). Set that to `0` to use every midpoint that is inside its shape.
+- In a curved district, the geographic midpoint can fall outside the shape. Hybrid then uses another point. The Geographic midpoint method leaves the label there: it has no leader line unless it is moved, so it may look as if it belongs to a neighbor. The run summary says how many shapes were affected.
+- A point is too close when its distance to the nearest edge is less than half the pole of inaccessibility's (`selective_min_clearance`). Set that to `0` to use each method's first choice wherever it is inside its shape.
 - For a shape made of several polygons, the point comes from the largest polygon by area, with its holes taken into account.
 
 #### Choosing a method
@@ -157,28 +157,30 @@ Start with Selective. Try another if labels don't sit where you want them:
 
 | If you want | Try |
 |---|---|
-| Labels that look centered, but never at the edge or outside | Selective |
-| The same, but nearer the center in awkward shapes | Hybrid |
+| Labels on their district's center line, midway from left to right, but never close to an edge | Selective |
+| Labels at the center of their district's area, or as near to it as they can be without crowding an edge | Hybrid |
 | To choose how far each label sits from the middle of its district's spine (medial axis, 0%) toward the point farthest from the edges (pole of inaccessibility, 100%) | Weighted |
 | To test where the unaltered midpoint falls (not for finished maps) | Geographic midpoint |
 | Labels as far from their district's edges as possible | Pole of inaccessibility |
 | Labels halfway along long or curved districts | Medial axis |
 | Other ways of finding the widest part, to compare | Straight skeleton, Constrained Delaunay triangulation |
 
-> **Don't use Geographic midpoint for a finished map.** It is included only for testing and comparing label points. It can put a label outside its district, with nothing to show which district it names. Selective uses the same midpoint, but only where it is safely inside.
+> **Don't use Geographic midpoint for a finished map.** It is included only for testing and comparing label points. It can put a label outside its district, with nothing to show which district it names. Hybrid uses the same midpoint, but only where it is safely inside.
 
-Medial axis, Weighted (which starts from the medial axis) and Straight skeleton take the longest to work out. In an Automate batch, each point is found only once.
+Selective, Weighted and Medial axis (which all use the medial axis) and Straight skeleton take the longest to work out. In an Automate batch, each point is found only once.
 
 #### How each method decides
 
 A point is **suitable** if it is inside the shape and not too close to its edge.
 
-**Selective** and **Hybrid** start with the geographic midpoint and the pole of inaccessibility:
+**Selective** and **Hybrid** each have a first choice, and another point for where that isn't suitable:
 
 | | Selective | Hybrid |
 |---|---|---|
-| Midpoint suitable | Midpoint | Midpoint |
-| Midpoint not suitable | Pole of inaccessibility | Nearest suitable point to the midpoint, on a straight line to the pole of inaccessibility |
+| First choice | Horizontal midpoint of the medial axis | Geographic midpoint |
+| If that isn't suitable | Pole of inaccessibility | Nearest suitable point to the geographic midpoint, on a straight line to the pole of inaccessibility |
+
+Selective finds the shape's spine (see Medial axis below) and takes the point on it midway between the spine's left and right ends. If a winding spine passes that position more than once, it takes the point with the most room. "Horizontal" refers to left and right on the map only, so in a tall, narrow district the point can be well above or below the middle.
 
 **Weighted** starts with the medial axis point and the pole of inaccessibility, and draws a straight line between them:
 
@@ -189,7 +191,7 @@ A point is **suitable** if it is inside the shape and not too close to its edge.
 
 Each shape has its own line. The percentage is a share of that shape's line, so at the same weight a shape with a long line moves further than one with a short line. At 50%, a 40 pt line moves the label point 20 pt and a 600 pt line moves it 300 pt.
 
-**Medial axis** doesn't use the midpoint. The medial axis is the shape's skeleton: the centers of all the circles that fit inside the shape and touch its edge in at least two places. The script finds its longest path, the spine, and uses the point halfway along it. The spine bends with the shape, so this suits long or curved districts. Its widest point isn't used, because that is the pole of inaccessibility.
+**Medial axis** doesn't use the geographic midpoint. The medial axis is the shape's skeleton: the centers of all the circles that fit inside the shape and touch its edge in at least two places. The script finds its longest path, the spine, and uses the point halfway along its length, where Selective uses the point halfway across from left to right. The spine bends with the shape, so this suits long or curved districts. Its widest point isn't used, because that is the pole of inaccessibility.
 
 The medial axis is worked out from about 600 points spaced along the outline (`MEDIAL_SAMPLES`), so it is a close approximation. Where two spots on the spine are equally near the halfway point, a small change to the outline can switch between them.
 
@@ -384,8 +386,8 @@ The placement rules were checked on every district and the whole state of three 
 | State | Districts | Ranges | Leader lines per map | Labels hidden with MyCD |
 |---|---|---|---|---|
 | Alabama | 7 | No | 0 | 0 |
-| California | 52 | Yes | 0 to 1 | 6 to 10 |
-| Texas | 38 | No | 0 to 2 | 7 to 10 |
+| California | 52 | Yes | 0 to 1 | 6 to 9 |
+| Texas | 38 | No | 0 to 1 | 7 to 10 |
 
 No labels overlapped, no leader line crossed a label, and no label entered the margin.
 
