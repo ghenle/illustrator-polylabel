@@ -320,6 +320,7 @@ Every label shown must also:
 
 ### Why some labels are hidden
 
+- **The selected district's outline is 1 pixel wide** (`mycd_outline_px`), so it shows at this scale. It stays inside the district, so a very small district is mostly outline color.
 - **Leader lines are not visible at this scale.** They would be about 0.2 to 0.4 pixels wide. A line that thin blends into the fill behind it, which leaves a contrast ratio of about 1.5:1 for black lines and 2:1 for the selected label's. W3C asks for at least 3:1 for graphics that people need to see ([WCAG 2.2, 1.4.11](https://www.w3.org/TR/WCAG22/#non-text-contrast)).
 - **Lines thick enough to see would obscure the districts.** W3C sets no line thickness, but a line needs to be about 1 pixel wide to meet 3:1 reliably. The smallest districts in California and Texas are only 3 to 8 pixels across, so lines that wide would cover much of them.
 - **Text can only shrink so far.** Each label's W3C contrast level limits how small its text can be: see [Smallest text size](#smallest-text-size).
@@ -409,6 +410,7 @@ You can use the script without changing any of these. They are in the **Settings
 | `png_max_width`, `png_max_height` | `2400`, `2400` | Starting values for the PNG's maximum width and height in pixels, margin included |
 | `mycd` | `false` | Whether MyCD starts ticked |
 | `mycd_png_max_width`, `mycd_png_max_height` | `308`, `264` | The PNG's exact width and height in pixels with MyCD |
+| `mycd_outline_px` | `1` | Width of the selected district's outline with MyCD, in pixels of the PNG. Used while `selected_path_stroke_width` is `'auto'` |
 | `mycd_font_scale` | `2` | What MyCD multiplies the label font size by |
 | `mycd_min_on_district` | `0.5` | Least share of a label that must be on its own district for MyCD to show it |
 | `mycd_min_on_range` | `0.3` | The same for a range label that has no spot at that share |

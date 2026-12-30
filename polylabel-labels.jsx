@@ -163,6 +163,7 @@ var png_max_height = 2400;
 var mycd = false;
 var mycd_png_max_width = 308;
 var mycd_png_max_height = 264;
+var mycd_outline_px = 1;                   // width of the selected district's outline, in pixels of the PNG
 var mycd_font_scale = 2;
 // MyCD draws no leader lines, which would be too thin to see. The selected label is always
 // shown. Another label is hidden, smallest districts first, if there is no clear spot where at
@@ -196,7 +197,7 @@ var default_path_stroke_width = 'auto';    // border width
 var selected_label_fill = '77050b';        // text color of label 1
 var selected_path_fill = 'fcfaf2';         // district color
 var selected_path_stroke_color = 'auto';   // outline color ('auto' = the color of the district's label)
-var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
+var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one; MyCD: mycd_outline_px)
 var selected_path_stroke_align = 'inside'; // 'inside' = the outline stays within the district; 'center' = half of it lies outside
 
 // ---- Label text ----
@@ -4737,6 +4738,7 @@ function buildClassedSvg(o) {
     if (opts.hideLabels) {
         var mycdFrame = exportFrame(sb, [], export_margin, opts.canvas);
         var ptPerPx = (mycdFrame.maxX - mycdFrame.minX) * scale / opts.canvas.width;
+        autoWidths.sel = Math.round(mycd_outline_px * ptPerPx * 100) / 100;
         var enough = mycdFontSize(opts.fontSize, ptPerPx);
         if (enough > opts.fontSize) { fontRaised = opts.fontSize / ptPerPx; opts.fontSize = Math.ceil(enough * 2) / 2; }
     }
