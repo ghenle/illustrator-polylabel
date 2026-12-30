@@ -118,6 +118,7 @@ The `#target illustrator` line at the top of the script is an ExtendScript [prep
 | [`ZOrderMethod`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#zordermethod) | Bring to front or send to back. | [`polylabelRun`](#polylabelrunpreset), [`takeSnapshot`](#takesnapshot) |
 | [`Justification`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#justification) | Text alignment. | [`setFrameText`](#setframetexttf-text-size-color-font) |
 | [`StrokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokecap) | The shape of a line's ends. | [`polylabelRun`](#polylabelrunpreset) |
+| [`StrokeJoin`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#strokejoin) | The shape of a border's corners. | [`applyPathStyle`](#applypathstyleitem-st) |
 | [`ExportType`](https://ai-scripting.docsforadobe.dev/jsobjref/scripting-constants/#exporttype) | The export file type. | [`exportPng`](#exportpngfile-options-rect) |
 
 ### ScriptUI and ExtendScript
@@ -2229,7 +2230,7 @@ Collects closed paths and compound paths, looking inside groups and layers.
 
 ### `applyPathStyle(item, st)`
 
-Sets a path's fill, border color and border width.
+Sets a path's fill, border color and border width, and rounds the border's corners.
 
 - `item` (PathItem or CompoundPathItem): the path
 - `st` (PathStyle): { fill, stroke, width }

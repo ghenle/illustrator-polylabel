@@ -256,6 +256,7 @@ Sideways moves are preferred: vertical distance counts double.
 
 ### Selected district
 
+- It is outlined in the color of its label, and drawn on top of the other districts so the outline is unbroken.
 - Its label stays on the starting point if it fits inside the district there, or if it covers no other label's starting point. Otherwise it moves.
 - Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
 - **If it needs a leader line,** the label slides to where the line runs best through the gaps between the other labels. The line may slant, and may start anywhere along the near edge of the text. The script weighs these together:
@@ -371,7 +372,8 @@ You can use the script without changing any of these. They are in the **Settings
 | `selected_geoid` | `'0646'` | Entry the district list starts on. `null`, or a GEOID that isn't in the SVG, starts it on the whole state |
 | `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colors of unselected districts |
 | `selected_label_fill`, `selected_path_fill` | `77050b`, `fcfaf2` | Colors of the selected district |
-| `default_path_stroke_color`, `selected_path_stroke_color` | `white`, `white` | Border colors |
+| `default_path_stroke_color` | `white` | Border color of the other districts |
+| `selected_path_stroke_color` | `'auto'` | Outline color of the selected district; `'auto'` = the color of its label |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
 | `label_font_size` | `'auto'` | Font size of an ordinary label in points; `'auto'` = 2.6% of the map's width (MyCD: 2.125%, before it is doubled) |
 | `label_1_bold` | `true` | Set the selected label in bold |

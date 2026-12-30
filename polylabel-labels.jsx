@@ -195,7 +195,7 @@ var default_path_stroke_width = 'auto';    // border width
 // The selected district.
 var selected_label_fill = '77050b';        // text color of label 1
 var selected_path_fill = 'fcfaf2';         // district color
-var selected_path_stroke_color = 'white';  // border color
+var selected_path_stroke_color = 'auto';   // outline color ('auto' = the color of the district's label)
 var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
 
 // ---- Label text ----
@@ -4734,6 +4734,7 @@ function buildClassedSvg(o) {
     }
     opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
     opts.precision = sizeFrom(opts.precision, autoSizes.precision);
+    var selectedStroke = selected_path_stroke_color === 'auto' ? selected_label_fill : selected_path_stroke_color;
     var style;
     try { style = {
         def: {
@@ -4745,7 +4746,7 @@ function buildClassedSvg(o) {
         sel: {
             label: rgb(selected_label_fill),
             fill: rgb(selected_path_fill),
-            stroke: rgb(selected_path_stroke_color),
+            stroke: rgb(selectedStroke),
             width: strokeWidthFrom(selected_path_stroke_width, autoWidths.sel)
         }
     }; } catch (eStyle) { say('Check the Styling section near the top of the script.\n' + eStyle.message); return; }
@@ -4790,7 +4791,8 @@ function buildClassedSvg(o) {
         if (isSel) selectedItems.push(leaves[li]);
         styledPaths++;
     }
-    // Selected district on top, so its neighbors don't cover half its outline.
+    // Selected district on top, so its neighbors don't cover half its outline
+    // and the outline is unbroken.
     for (var si = 0; si < selectedItems.length; si++) selectedItems[si].zOrder(ZOrderMethod.BRINGTOFRONT);
     markTime('match + color paths');
 
@@ -5219,7 +5221,7 @@ function buildClassedSvg(o) {
                 box: sb, frame: exportFrame(sb, drawnBoxes, export_margin, opts.canvas), scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
                 css: {
                     defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
-                    selFill: hexColor(selected_path_fill), selStroke: hexColor(selected_path_stroke_color), selWidth: style.sel.width,
+                    selFill: hexColor(selected_path_fill), selStroke: hexColor(selectedStroke), selWidth: style.sel.width,
                     defLabel: hexColor(default_label_fill), selLabel: hexColor(selected_label_fill),
                     fontSize: opts.fontSize, bold: label_1_bold, italic: census && label_1_italic && label_1_bold, selScale: census ? selected_label_scale : 1,
                     fontFamily: css_font_family, shrink: label_shrink_max, sizes: sizesUsed,
@@ -5924,7 +5926,7 @@ function buildClassedSvg(o) {
     }
 
     /**
-     * Sets a path's fill, border color and border width.
+     * Sets a path's fill, border color and border width, and rounds the border's corners.
      *
      * @param {PathItem|CompoundPathItem} item - the path
      * @param {PathStyle} st - { fill, stroke, width }
@@ -5938,6 +5940,7 @@ function buildClassedSvg(o) {
             p.stroked = true;
             p.strokeColor = st.stroke;
             p.strokeWidth = st.width;
+            p.strokeJoin = StrokeJoin.ROUNDENDJOIN;   // pointed corners would show as spikes
         }
     }
 
