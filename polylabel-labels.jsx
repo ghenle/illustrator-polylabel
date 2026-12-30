@@ -197,6 +197,7 @@ var selected_label_fill = '77050b';        // text color of label 1
 var selected_path_fill = 'fcfaf2';         // district color
 var selected_path_stroke_color = 'auto';   // outline color ('auto' = the color of the district's label)
 var selected_path_stroke_width = 'auto';   // border width ('auto' = twice the default one)
+var selected_path_stroke_align = 'inside'; // 'inside' = the outline stays within the district; 'center' = half of it lies outside
 
 // ---- Label text ----
 var label_font_size = 'auto';              // (setup screen) font size of an ordinary label; 'auto' = 2.6% of the map's width (MyCD: 2.125%, before it is doubled)
@@ -553,7 +554,8 @@ function buildCss(css) {
     return [
         '.district { fill: ' + css.defFill + '; stroke: ' + css.defStroke + '; stroke-width: ' + css.defWidth + '; stroke-linejoin: round; }',
         '.district.range { fill-rule: evenodd; }',
-        '.district.selected { fill: ' + css.selFill + '; stroke: ' + css.selStroke + '; stroke-width: ' + css.selWidth + '; }',
+        '.district.selected { fill: ' + css.selFill + '; stroke: ' + css.selStroke + '; stroke-width: ' + (css.selInside ? 2 * css.selWidth : css.selWidth) + '; }' +
+            (css.selInside ? '   /* the outer half is clipped away, so half this width shows */' : ''),
         '.label { font-family: ' + css.fontFamily + '; font-size: ' + css.fontSize + 'px; text-anchor: middle; dominant-baseline: central; }',
         '.label-1 { fill: ' + css.selLabel + '; font-weight: ' + (css.bold ? 'bold' : 'normal') + (css.italic ? '; font-style: italic' : '') +
             (css.selScale && css.selScale !== 1 ? '; font-size: ' + fmt(css.fontSize * css.selScale) + 'px' : '') + '; }',
@@ -1711,6 +1713,7 @@ function shapeTriangles(rings) {
  * @property {string} selFill - selected fill
  * @property {string} selStroke - selected border color
  * @property {number} selWidth - selected border width
+ * @property {boolean} [selInside] - true to keep the selected border inside the district
  * @property {string} defLabel - label 2 color
  * @property {string} selLabel - label 1 color
  * @property {number} fontSize - full label size
@@ -4520,7 +4523,11 @@ function buildClassedSvg(o) {
             for (k = 0; k < ring.length; k++) d += (k ? 'L' : 'M') + X(ring[k][0]) + ',' + Y(ring[k][1]);
             d += 'Z';
         }
-        out.push('    <path class="' + p.classes + '"' + dataAttrs(p) + ' d="' + d + '"/>');
+        // SVG can't align a border to the inside, so the path is clipped to its own shape:
+        // of a border twice as wide, the inner half is left.
+        var clip = p.inside ? 'inside-' + String(p.geoid).replace(/[^\w\-]/g, '_') : '';
+        if (clip) out.push('    <clipPath id="' + clip + '"><path d="' + d + '"/></clipPath>');
+        out.push('    <path class="' + p.classes + '"' + dataAttrs(p) + (clip ? ' clip-path="url(#' + clip + ')"' : '') + ' d="' + d + '"/>');
     }
     out.push('  </g>');
     if (o.leaders && o.leaders.length) {
@@ -4595,6 +4602,7 @@ function buildClassedSvg(o) {
         alert(msg);
     }
     var LAYER_PREFIX = 'Polylabel';
+    var OUTLINE_PREFIX = 'Polylabel outline ';   // name of the group that draws the selected district's outline
     var COPY_PREFIX = 'Polylabel selected ';   // name of a district copied out of a range
     var RANGE_CUT_PREFIX = 'Polylabel range cut ';         // range path minus that district
     var RANGE_BACKUP_PREFIX = 'Polylabel range original '; // hidden untouched range path
@@ -4734,6 +4742,7 @@ function buildClassedSvg(o) {
     }
     opts.dotSize = sizeFrom(opts.dotSize, autoSizes.dot);
     opts.precision = sizeFrom(opts.precision, autoSizes.precision);
+    var outlineInside = selected_path_stroke_align === 'inside';
     var selectedStroke = selected_path_stroke_color === 'auto' ? selected_label_fill : selected_path_stroke_color;
     var style;
     try { style = {
@@ -4777,7 +4786,7 @@ function buildClassedSvg(o) {
     for (var sbI = 0; sbI < split.map.length; sbI++) shapeBounds.push(docBoundsOf(split.map[sbI]));
     var leaves = [];
     collectShapes(artItems, leaves);
-    var selectedItems = [];
+    var selectedItems = [], outlineCentered = false;
     for (var li = 0; li < leaves.length; li++) {
         var idx = matchShape(leaves[li].geometricBounds, shapeBounds, tol);
         if (idx < 0) { unmatchedPaths++; continue; }
@@ -4793,7 +4802,10 @@ function buildClassedSvg(o) {
     }
     // Selected district on top, so its neighbors don't cover half its outline
     // and the outline is unbroken.
-    for (var si = 0; si < selectedItems.length; si++) selectedItems[si].zOrder(ZOrderMethod.BRINGTOFRONT);
+    for (var si = 0; si < selectedItems.length; si++) {
+        selectedItems[si].zOrder(ZOrderMethod.BRINGTOFRONT);
+        if (outlineInside && !insideOutline(selectedItems[si], style.sel)) outlineCentered = true;
+    }
     markTime('match + color paths');
 
     // Selected district inside a range: its path is NOT drawn (range_selected_as_dot).
@@ -4825,6 +4837,7 @@ function buildClassedSvg(o) {
             copy.hidden = false;
             copy.name = COPY_PREFIX + opts.geoid;
             applyPathStyle(copy, style.sel);
+            if (outlineInside && !insideOutline(copy, style.sel)) outlineCentered = true;
             copyNote = '\nDistrict ' + opts.geoid + ' was copied from the hidden group onto the map' +
                 (selInfo.range ? ' and removed from the range label "' + selInfo.range.attr + '".' : '.');
 
@@ -4901,7 +4914,7 @@ function buildClassedSvg(o) {
         if (callout && es === selInfo.shape) continue;   // shown as a dot, not a path
         (esSel ? exportSelected : exportPaths).push({
             classes: 'district' + (es.geoid === null ? ' range' : '') + (esSel ? ' selected' : '') + ' ' + parentKey(es),
-            geoid: es.geoid, name: es.attr, rings: ringsAfterCopy(es) });
+            geoid: es.geoid, name: es.attr, rings: ringsAfterCopy(es), inside: esSel && outlineInside });
     }
     exportPaths = exportPaths.concat(exportSelected);
 
@@ -5221,7 +5234,7 @@ function buildClassedSvg(o) {
                 box: sb, frame: exportFrame(sb, drawnBoxes, export_margin, opts.canvas), scale: scale, title: base + (opts.geoid === null ? '' : ' - selected ' + opts.geoid),
                 css: {
                     defFill: hexColor(default_path_fill), defStroke: hexColor(default_path_stroke_color), defWidth: style.def.width,
-                    selFill: hexColor(selected_path_fill), selStroke: hexColor(selectedStroke), selWidth: style.sel.width,
+                    selFill: hexColor(selected_path_fill), selStroke: hexColor(selectedStroke), selWidth: style.sel.width, selInside: outlineInside,
                     defLabel: hexColor(default_label_fill), selLabel: hexColor(selected_label_fill),
                     fontSize: opts.fontSize, bold: label_1_bold, italic: census && label_1_italic && label_1_bold, selScale: census ? selected_label_scale : 1,
                     fontFamily: css_font_family, shrink: label_shrink_max, sizes: sizesUsed,
@@ -5349,7 +5362,7 @@ function buildClassedSvg(o) {
         (rangeWrapped ? '\n' + rangeWrapped + ' range label(s) wrapped onto more lines.' : '') +
         (rangeOverflow ? '\n' + rangeOverflow + ' range label(s) still extend outside their shape.' : '') +
         (opts.style ? '\nColored ' + styledPaths + ' map paths (borders ' + style.def.width + ' pt, selected ' +
-            style.sel.width + ' pt).' + (unmatchedPaths ? ' ' + unmatchedPaths + ' paths in the document matched no SVG path and were left as they were.' : '') : '') +
+            style.sel.width + ' pt).' + (outlineCentered ? ' Illustrator could not align the selected district\'s outline to the inside, so it is centered on the edge.' : '') + (unmatchedPaths ? ' ' + unmatchedPaths + ' paths in the document matched no SVG path and were left as they were.' : '') : '') +
         (noAttr ? '\n' + noAttr + ' paths have no ' + opts.attr + ' attribute.' : '') +
         (noMatch ? '\n' + noMatch + ' values matched neither pattern.' : '') +
         (failed ? '\n' + failed + ' shapes failed.' : '') + timingNote());
@@ -5944,6 +5957,45 @@ function buildClassedSvg(o) {
         }
     }
 
+    /**
+     * Draws a path's border inside its edge.
+     *
+     * Illustrator scripts can't set a stroke's alignment. Instead, a copy of the path with a
+     * border twice as wide goes in a group clipped to the path's own shape, right in front of
+     * the path, so only the inner half shows. The path itself keeps its fill.
+     *
+     * @param {PathItem|CompoundPathItem} item - the path, already styled
+     * @param {PathStyle} st - { fill, stroke, width }
+     * @returns {boolean} true if it worked; if not, the path keeps its centered border
+     */
+    function insideOutline(item, st) {
+        var g = null, i;
+        /**
+         * Gets the separate outlines of a path.
+         *
+         * @param {PathItem|CompoundPathItem} it - the path
+         * @returns {PathItem[]} its outlines
+         */
+        function partsOf(it) { return it.typename === 'CompoundPathItem' ? it.pathItems : [it]; }
+        try {
+            g = item.parent.groupItems.add();
+            g.name = OUTLINE_PREFIX + item.name;
+            g.move(item, ElementPlacement.PLACEBEFORE);
+            var line = item.duplicate(g, ElementPlacement.PLACEATEND);
+            var mask = item.duplicate(g, ElementPlacement.PLACEATBEGINNING);
+            applyPathStyle(line, { fill: st.fill, stroke: st.stroke, width: 2 * st.width });
+            var lines = partsOf(line), masks = partsOf(mask), own = partsOf(item);
+            for (i = 0; i < lines.length; i++) lines[i].filled = false;
+            for (i = 0; i < masks.length; i++) { masks[i].filled = false; masks[i].stroked = false; }
+            masks[0].clipping = true;
+            g.clipped = true;
+            for (i = 0; i < own.length; i++) own[i].stroked = false;
+            return true;
+        } catch (e) {
+            try { if (g) g.remove(); } catch (e1) {}
+            return false;
+        }
+    }
     /**
      * Collects the visible items on visible layers, except the script's own layers.
      *

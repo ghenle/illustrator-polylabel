@@ -256,7 +256,7 @@ Sideways moves are preferred: vertical distance counts double.
 
 ### Selected district
 
-- It is outlined in the color of its label, and drawn on top of the other districts so the outline is unbroken.
+- It is outlined in the color of its label, and drawn on top of the other districts so the outline is unbroken. The outline stays inside the district's edge. Neither Illustrator scripts nor SVG can align a border to the inside, so the script draws it twice as wide and clips it to the district's shape. In the SVG's `.district.selected` rule, `stroke-width` is therefore twice the width you see.
 - Its label stays on the starting point if it fits inside the district there, or if it covers no other label's starting point. Otherwise it moves.
 - Unless it fits wholly inside its district, it also keeps clear of the other labels' starting points, so it does not push them away.
 - **If it needs a leader line,** the label slides to where the line runs best through the gaps between the other labels. The line may slant, and may start anywhere along the near edge of the text. The script weighs these together:
@@ -375,6 +375,7 @@ You can use the script without changing any of these. They are in the **Settings
 | `default_path_stroke_color` | `white` | Border color of the other districts |
 | `selected_path_stroke_color` | `'auto'` | Outline color of the selected district; `'auto'` = the color of its label |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
+| `selected_path_stroke_align` | `'inside'` | `'inside'` keeps the selected outline within the district. `'center'` = half of it lies outside |
 | `label_font_size` | `'auto'` | Font size of an ordinary label in points; `'auto'` = 2.6% of the map's width (MyCD: 2.125%, before it is doubled) |
 | `label_1_bold` | `true` | Set the selected label in bold |
 | `label_1_italic` | `true` | Set the selected label in italics too; needs `label_1_bold` (not MyCD) |

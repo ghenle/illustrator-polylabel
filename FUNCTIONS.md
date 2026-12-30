@@ -345,6 +345,7 @@ Values for the exported SVG's style block. Colors are CSS colors; sizes are in p
 - `selFill` (string): selected fill
 - `selStroke` (string): selected border color
 - `selWidth` (number): selected border width
+- `selInside` (boolean, optional): true to keep the selected border inside the district
 - `defLabel` (string): label 2 color
 - `selLabel` (string): label 1 color
 - `fontSize` (number): full label size
@@ -2235,6 +2236,22 @@ Sets a path's fill, border color and border width, and rounds the border's corne
 - `item` (PathItem or CompoundPathItem): the path
 - `st` (PathStyle): { fill, stroke, width }
 - **Illustrator:** [`PageItem.typename`](https://ai-scripting.docsforadobe.dev/jsobjref/PageItem/#pageitemtypename), [`CompoundPathItem.pathItems`](https://ai-scripting.docsforadobe.dev/jsobjref/CompoundPathItem/#compoundpathitempathitems), [`PathItem.fillColor, strokeColor, strokeWidth, strokeCap`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemfillcolor)
+
+### `insideOutline(item, st)`
+
+Draws a path's border inside its edge. Illustrator scripts can't set a stroke's alignment. Instead, a copy of the path with a border twice as wide goes in a group clipped to the path's own shape, right in front of the path, so only the inner half shows. The path itself keeps its fill.
+
+- `item` (PathItem or CompoundPathItem): the path, already styled
+- `st` (PathStyle): { fill, stroke, width }
+- **Returns** (boolean): true if it worked; if not, the path keeps its centered border
+- **Illustrator:** [`PathItem.duplicate()`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemduplicate), [`GroupItem.clipped`](https://ai-scripting.docsforadobe.dev/jsobjref/GroupItem/#groupitemclipped), [`PathItem.clipping`](https://ai-scripting.docsforadobe.dev/jsobjref/PathItem/#pathitemclipping)
+
+### `partsOf(it)`
+
+*Helper inside `insideOutline`.* Gets the separate outlines of a path.
+
+- `it` (PathItem or CompoundPathItem): the path
+- **Returns** (PathItem[]): its outlines
 
 ### `collectLayerItems(layers, out)`
 
