@@ -356,7 +356,7 @@ With the default colors:
 |---|---|---|---|
 | Other labels, `black` | Unselected district, `7ea9d6` | 8.5:1 | AAA, so they can go down to 7 px |
 | Selected label, `77050b` | Unselected district, `7ea9d6` | 4.7:1 | AA |
-| Selected label, `77050b` | Selected district, `fbf9c4` | 10.7:1 | AAA |
+| Selected label, `77050b` | Selected district, `fcfaf2` | 11.1:1 | AAA |
 
 ### Known limitation with MyCD
 
@@ -370,7 +370,7 @@ You can use the script without changing any of these. They are in the **Settings
 |---|---|---|
 | `selected_geoid` | `'0646'` | Entry the district list starts on. `null`, or a GEOID that isn't in the SVG, starts it on the whole state |
 | `default_label_fill`, `default_path_fill` | `black`, `7ea9d6` | Colors of unselected districts |
-| `selected_label_fill`, `selected_path_fill` | `77050b`, `fbf9c4` | Colors of the selected district |
+| `selected_label_fill`, `selected_path_fill` | `77050b`, `fcfaf2` | Colors of the selected district |
 | `default_path_stroke_color`, `selected_path_stroke_color` | `white`, `white` | Border colors |
 | `default_path_stroke_width`, `selected_path_stroke_width` | `'auto'` | Border widths in points, or scaled to the map |
 | `label_font_size` | `'auto'` | Font size of an ordinary label in points; `'auto'` = 2.6% of the map's width (MyCD: 2.125%, before it is doubled) |
