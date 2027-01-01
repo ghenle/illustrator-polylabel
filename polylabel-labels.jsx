@@ -3401,8 +3401,8 @@ function resolveLabelsOnce(items, o, order) {
          */
         function rate(cx, cy) {
             var sx0 = Math.max(cx - hw, Math.min(cx + hw, ex)), sy = Math.max(cy - hh, Math.min(cy + hh, ey));
-            var short = Math.sqrt((ex - sx0) * (ex - sx0) + (ey - sy) * (ey - sy));
-            if (short < (o.minLeader || 0) || short / em >= low) return;
+            var lineLen = Math.sqrt((ex - sx0) * (ex - sx0) + (ey - sy) * (ey - sy));
+            if (lineLen < (o.minLeader || 0) || lineLen / em >= low) return;
             if (!clear(cx, cy, hw, hh) || !clearOf(cx, cy, hw, hh, reserved)) return;
             var off = blankShare(cx, cy, hw, hh), base = 1.5 * (1 - off);
             if (res.blank && off < 1) return;
@@ -3410,7 +3410,7 @@ function resolveLabelsOnce(items, o, order) {
             if ((cy - ey) * (res.y - ey) < 0) base += 3;
             // leave the neighbors room to shift
             for (var m = 0; m < near.length; m++) base += 0.7 * (1 - Math.min(em, boxDistance(cx, cy, near[m], hw, hh)) / em);
-            if (base + short / em >= low) return;
+            if (base + lineLen / em >= low) return;
             for (var a = -4; a <= 3; a++) {
                 // a = -4: the nearest point; the rest are spread along the top or bottom edge
                 if (a > -4 && sy === ey) break;
